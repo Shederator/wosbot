@@ -8,6 +8,7 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 
 import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.api.domain.OcrSettingsData.TextLayout;
@@ -88,8 +89,7 @@ public final class TesseractOcrProvider implements OcrProvider {
         Tesseract t = new Tesseract();
         t.setDatapath(locateTessdata());
         t.setLanguage(lang);
-        t.setConfigs(Collections.singletonList("quiet"));
-        applyDebugSink(t);
+        configureQuietOutput(t);
         t.setPageSegMode(7); // SINGLE_LINE, matching the established default path
         t.setOcrEngineMode(1); // LSTM_ONLY
         return t;
@@ -100,8 +100,7 @@ public final class TesseractOcrProvider implements OcrProvider {
         Tesseract t = new Tesseract();
         t.setDatapath(locateTessdata());
         t.setLanguage("eng");
-        t.setConfigs(Collections.singletonList("quiet"));
-        applyDebugSink(t);
+        configureQuietOutput(t);
 
         if (cfg.hasTextLayout()) {
             t.setPageSegMode(mapTextLayout(cfg.textLayout()));
@@ -117,13 +116,15 @@ public final class TesseractOcrProvider implements OcrProvider {
         return t;
     }
 
-    /**
-     * The shipped {@code quiet} config uses {@code debug_file NUL} (Windows).
-     * On macOS that path is not a null device and Tesseract can abort inside
-     * {@code tprintf} while writing debug output.
-     */
-    private static void applyDebugSink(Tesseract engine) {
-        engine.setVariable("debug_file", PlatformPaths.isWindows() ? "NUL" : "/dev/null");
+    static String quietConfigName(String osName) {
+        return osName != null && osName.toLowerCase(Locale.ROOT).startsWith("windows")
+                ? "quiet" : "quiet-unix";
+    }
+
+    private static void configureQuietOutput(Tesseract tesseract) {
+        String osName = System.getProperty("os.name", "");
+        // NUL is a Windows device name; Unix systems need /dev/null.
+        tesseract.setConfigs(Collections.singletonList(quietConfigName(osName)));
     }
 
     private static int mapTextLayout(TextLayout layout) {
