@@ -32,6 +32,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.LongConsumer;
+import java.util.function.Supplier;
 
 public class PolarTerrorHuntingRoutine extends DelayedTask {
 
@@ -43,6 +45,8 @@ private static final int LEVEL_SELECTOR_SWEEP_TAPS = MAX_POLAR_LEVEL_LIMIT;
 // The selector minimum differs per profile (older accounts cannot go below level 4), so the level is
 // steered by reading it back rather than by counting taps from an assumed floor.
 private static final int LEVEL_SELECTOR_MAX_ADJUSTMENTS = 3;
+private static final int RALLY_BUTTON_MAX_ATTEMPTS = 6;
+private static final long RALLY_BUTTON_RETRY_DELAY_MS = 500;
 private static final PointData LEVEL_MINUS_BUTTON = new PointData(70, 1054);
 private static final PointData LEVEL_PLUS_BUTTON = new PointData(486, 1054);
 
@@ -857,10 +861,9 @@ private boolean openUpPolarsMenu(int polarLevel) {
 
 private RallyLaunchResult openUpRallyMenu() {
 
-        ImageSearchResultData rallyButton = templateSearchHelper.locatePattern(
-                TemplatesEnum.RALLY_BUTTON,
-                SearchConfigConstants.SINGLE_WITH_RETRIES);
-        sleepTask(500);
+        ImageSearchResultData rallyButton = findRallyButton(
+                () -> templateSearchHelper.locatePattern(TemplatesEnum.RALLY_BUTTON, SearchConfigConstants.DEFAULT_SINGLE),
+                this::sleepTask);
 
         if (!rallyButton.isFound()) {
             return fail(RallyLaunchOutcome.RALLY_BUTTON_MISSING,
@@ -896,6 +899,18 @@ private RallyLaunchResult openUpRallyMenu() {
         tapInside(holdRallyButton);
         sleepTask(1000);
         return ok("Hold Rally opened formation screen");
+    }
+
+    static ImageSearchResultData findRallyButton(Supplier<ImageSearchResultData> matchFreshFrame,
+                                                 LongConsumer waitForNextFrame) {
+        for (int attempt = 1; ; attempt++) {
+            ImageSearchResultData result = matchFreshFrame.get();
+            if (result.isFound() || attempt == RALLY_BUTTON_MAX_ATTEMPTS) {
+                return result;
+            }
+            // The failure snapshot can show Rally after the initial search frames missed it.
+            waitForNextFrame.accept(RALLY_BUTTON_RETRY_DELAY_MS);
+        }
     }
 
 // Drives the selector against its ceiling instead of trusting a hard-coded maximum, so a server that
