@@ -3,6 +3,7 @@ package dev.frostguard.tasks.pets;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.regex.Pattern;
 
 import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
@@ -41,6 +42,10 @@ final class PetAdventureDecisions {
     static final Duration MIN_COMPLETION_RECHECK = Duration.ofMinutes(1);
     /** Longer than any adventure; a larger read is treated as an OCR error. */
     static final Duration MAX_ADVENTURE_REMAINING = Duration.ofHours(12);
+
+    /** "Remaining attempts today: N" banner at the top of the map. */
+    static final AreaData ATTEMPTS_BANNER_AREA = new AreaData(new PointData(150, 112), new PointData(570, 155));
+    private static final Pattern ATTEMPTS_BANNER = Pattern.compile("today\\s*:?\\s*(\\d{1,2})\\s*$");
 
     private PetAdventureDecisions() {
     }
@@ -90,9 +95,28 @@ final class PetAdventureDecisions {
             }
         }
         if (earliest == null) {
-            return now.plus(fallback);
+            return fallback == null ? null : now.plus(fallback);
         }
         Duration wait = earliest.plus(COMPLETION_MARGIN);
         return now.plus(wait.compareTo(MIN_COMPLETION_RECHECK) < 0 ? MIN_COMPLETION_RECHECK : wait);
+    }
+
+    /** Remaining attempts from the map banner, or null unless the count follows "today". */
+    static Integer remainingAttempts(String bannerText) {
+        if (bannerText == null) {
+            return null;
+        }
+        var match = ATTEMPTS_BANNER.matcher(bannerText.trim());
+        return match.find() ? Integer.valueOf(match.group(1)) : null;
+    }
+
+    /**
+     * With no attempts left, return only to claim: just after the earliest running
+     * adventure, or at the game reset when that is sooner or nothing is running.
+     */
+    static LocalDateTime nextVisitWithoutAttempts(LocalDateTime now, List<Duration> remaining,
+            LocalDateTime gameReset) {
+        LocalDateTime completion = nextCompletionCheck(now, remaining, null);
+        return completion == null || completion.isAfter(gameReset) ? gameReset : completion;
     }
 }

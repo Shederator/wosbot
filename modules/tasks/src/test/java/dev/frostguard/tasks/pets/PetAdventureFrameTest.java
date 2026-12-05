@@ -122,6 +122,24 @@ class PetAdventureFrameTest {
                 remaining.stream().sorted().toList());
     }
 
+    @Test
+    void readsTheRemainingAttemptsBannerAndNothingOffTheMap() throws Exception {
+        assertEquals(0, attempts(encoded("map-occupied-and-idle.png")));
+        assertEquals(4, attempts(encodedFrom("/live-regressions-20260818/pet-adventure.png")));
+        // Second account, other pin layout: idle pins and a finished chest, nothing running.
+        byte[] otherAccount = encoded("map-four-attempts-completed-20261205.png");
+        assertEquals(4, attempts(otherAccount));
+        assertEquals(List.of(), timers(otherAccount), "no running countdown on this map");
+        assertEquals(null, attempts(encoded("in-adventure-lv3.png")));
+    }
+
+    private Integer attempts(byte[] encoded) throws Exception {
+        AreaData banner = PetAdventureDecisions.ATTEMPTS_BANNER_AREA;
+        String text = OcrEngine.recognizeText(rgba(encoded), banner.topLeft(), banner.bottomRight(),
+                CommonOCRSettings.PET_ADVENTURE_ATTEMPTS_SETTINGS);
+        return PetAdventureDecisions.remainingAttempts(text);
+    }
+
     private RawImageData rgba(byte[] encoded) throws IOException {
         BufferedImage image = ImageIO.read(new ByteArrayInputStream(encoded));
         byte[] rgba = new byte[image.getWidth() * image.getHeight() * 4];

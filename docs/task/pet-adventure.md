@@ -28,5 +28,12 @@ After a visit, read each running pin's countdown from its map pill: white
 needed. Schedule the next visit 30 seconds after the earliest countdown, but
 never sooner than 1 minute. Ignore reads above 12 hours. If no countdown can be
 read, use the 2-hour fallback. Evidence: `map-occupied-and-idle.png` reads
-`02:50:49` and `02:50:51`. When daily attempts are exhausted, the visit still
-waits for the game reset.
+`02:50:49` and `02:50:51`.
+
+Before starting, read the map banner `Remaining attempts today: N` at
+`(150,112)`-`(570,155)` (white text; no capital `O` in the glyph set so the
+count reads as `0`). The game shows only the remaining count, not X/Y. At `0`,
+or when Start shows the no-attempts message, send no Start. Return just after
+the earliest running adventure to claim it, or at the game reset when that is
+sooner or nothing is running. An unreadable banner does not block starts; the
+no-attempts message remains the fallback.

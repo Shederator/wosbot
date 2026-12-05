@@ -35,4 +35,30 @@ class PetAdventureCompletionScheduleTest {
         assertEquals(NOW.plusMinutes(1), PetAdventureDecisions.nextCompletionCheck(NOW,
                 List.of(Duration.ZERO), FALLBACK));
     }
+
+    @Test
+    void withoutAttemptsStillReturnsToClaimTheEarliestRunningAdventure() {
+        LocalDateTime reset = NOW.plusHours(14);
+
+        assertEquals(NOW.plusHours(4).plusSeconds(30), PetAdventureDecisions.nextVisitWithoutAttempts(
+                NOW, List.of(Duration.ofHours(4), Duration.ofHours(5)), reset));
+    }
+
+    @Test
+    void withoutAttemptsWaitsForTheResetWhenNothingRunsOrItIsSooner() {
+        LocalDateTime reset = NOW.plusHours(3);
+
+        assertEquals(reset, PetAdventureDecisions.nextVisitWithoutAttempts(NOW, List.of(), reset));
+        assertEquals(reset, PetAdventureDecisions.nextVisitWithoutAttempts(
+                NOW, List.of(Duration.ofHours(4)), reset));
+    }
+
+    @Test
+    void attemptsBannerParserNeedsTheCountAfterToday() {
+        assertEquals(0, PetAdventureDecisions.remainingAttempts("Remaining attemts today: 0"));
+        assertEquals(12, PetAdventureDecisions.remainingAttempts("Remaining attempts today:12"));
+        assertEquals(null, PetAdventureDecisions.remainingAttempts("Remaining attempts today: O"));
+        assertEquals(null, PetAdventureDecisions.remainingAttempts("ee"));
+        assertEquals(null, PetAdventureDecisions.remainingAttempts(null));
+    }
 }

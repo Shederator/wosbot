@@ -59,6 +59,10 @@ public final class CommonOCRSettings {
             buildConfig("0123456789:", true, 255, 255, 255, TextLayout.SINGLE_LINE);
 
     // march queue countdown: "00:01:53" in white on top of the progress bar
+    // Pet Adventure "Remaining attempts today: N" banner; no capital O, so the count reads as 0.
+    public static final OcrSettingsData PET_ADVENTURE_ATTEMPTS_SETTINGS =
+            buildConfig("Remaingtsody: 0123456789", true, 255, 255, 255, TextLayout.SINGLE_LINE);
+
     public static final OcrSettingsData MARCH_QUEUE_TIMER_SETTINGS =
             buildConfig("0123456789:", true, 255, 255, 255, TextLayout.SINGLE_LINE);
 

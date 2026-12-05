@@ -173,6 +173,12 @@ public class PetAdventureChestRoutine extends DelayedTask {
 			rescheduleForChestCompletion();
 			return;
 		}
+		Integer attempts = readRemainingAttempts();
+		if (attempts != null && attempts == 0) {
+			logInfo("No Pet Adventure attempts remain today; this visit only claims.");
+			rescheduleWithoutAttempts();
+			return;
+		}
 		startAvailableChests();
 	}
 
@@ -454,8 +460,10 @@ public class PetAdventureChestRoutine extends DelayedTask {
 				SearchConfigConstants.DEFAULT_SINGLE);
 
 		if (noAttemptsMessage.isFound()) {
-			logInfo("No more adventure attempts available. Rescheduling for next game reset");
-			rescheduleToGameReset();
+			logInfo("No more adventure attempts available; returning to the map to read running countdowns.");
+			pressBack();
+			sleepTask(500);
+			rescheduleWithoutAttempts();
 			return ChestStartResult.NO_ATTEMPTS;
 		}
 
@@ -519,16 +527,32 @@ public class PetAdventureChestRoutine extends DelayedTask {
 	}
 
 	/**
-	 * Reschedules the task to the next game reset (00:00 UTC).
-	 * 
-	 * <p>
-	 * Used when all daily attempts have been exhausted.
+	 * With no attempts left, returns only to claim: after the earliest running adventure,
+	 * or at the game reset when that is sooner or nothing is running.
 	 */
-	private void rescheduleToGameReset() {
+	private void rescheduleWithoutAttempts() {
+		List<Duration> remaining = readRunningAdventureCountdowns();
 		LocalDateTime nextReset = GameTimeUtils.dailyResetTime();
-		reschedule(nextReset);
-		logInfo("Rescheduled to next game reset: " +
-				nextReset.format(DATETIME_FORMATTER));
+		LocalDateTime nextVisit = PetAdventureDecisions.nextVisitWithoutAttempts(
+				LocalDateTime.now(), remaining, nextReset);
+		reschedule(nextVisit);
+		logInfo("Rescheduled without attempts at " + nextVisit.format(DATETIME_FORMATTER)
+				+ (nextVisit.equals(nextReset) ? " (game reset)" : " (claim the earliest running adventure)"));
+	}
+
+	private Integer readRemainingAttempts() {
+		AreaData banner = PetAdventureDecisions.ATTEMPTS_BANNER_AREA;
+		String text = stringHelper.attemptRecognition(
+				banner.topLeft(),
+				banner.bottomRight(),
+				2,
+				200L,
+				CommonOCRSettings.PET_ADVENTURE_ATTEMPTS_SETTINGS,
+				read -> PetAdventureDecisions.remainingAttempts(read) != null,
+				read -> read);
+		Integer attempts = PetAdventureDecisions.remainingAttempts(text);
+		logDebug("Pet Adventure remaining attempts: " + (attempts == null ? "unreadable" : attempts));
+		return attempts;
 	}
 
 	/**
