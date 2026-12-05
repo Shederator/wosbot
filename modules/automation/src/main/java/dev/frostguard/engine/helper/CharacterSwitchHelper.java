@@ -93,7 +93,7 @@ public class CharacterSwitchHelper {
         }
 
         taps.tapInside(CommonGameAreas.PROFILE_AVATAR, 1, 500);
-        if (!profileVisible()) {
+        if (!profileVisibleAfterNotices()) {
             log.warn("Character identity unknown: Chief Profile could not be verified");
             return MatchStatus.UNKNOWN;
         }
@@ -116,10 +116,8 @@ public class CharacterSwitchHelper {
             log.warn("No usable character name is configured for roster lookup");
             return false;
         }
-        if (!tapTemplate(TemplatesEnum.GAME_PROFILE_SETTINGS_BUTTON, CommonGameAreas.PROFILE_SETTINGS_BUTTON_AREA)
-                && !(dismissPopularityNotice()
-                        && tapTemplate(TemplatesEnum.GAME_PROFILE_SETTINGS_BUTTON,
-                                CommonGameAreas.PROFILE_SETTINGS_BUTTON_AREA))) {
+        if (!profileVisibleAfterNotices()
+                || !tapTemplate(TemplatesEnum.GAME_PROFILE_SETTINGS_BUTTON, CommonGameAreas.PROFILE_SETTINGS_BUTTON_AREA)) {
             log.warn("Settings button not found in Chief Profile");
             return false;
         }
@@ -173,9 +171,14 @@ public class CharacterSwitchHelper {
     }
 
     /**
-     * Closes the "You're getting popular!" notice, which can appear over Chief Profile after it
-     * opened and hide Settings. Taps only when both its title and its button are on screen.
+     * Opening Chief Profile can show a "You're getting popular!" notice over it, hiding Settings
+     * and the identity fields. Close that notice once and require Settings again.
      */
+    private boolean profileVisibleAfterNotices() {
+        return profileVisible() || (dismissPopularityNotice() && profileVisible());
+    }
+
+    /** Taps the notice's button only when both its title and its button are on screen. */
     private boolean dismissPopularityNotice() {
         if (!findTemplate(TemplatesEnum.GAME_PROFILE_POPULARITY_TITLE,
                 CommonGameAreas.PROFILE_POPULARITY_TITLE_AREA).isFound()) {

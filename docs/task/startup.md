@@ -125,11 +125,13 @@ selection or identity check saves a best-effort startup snapshot and puts the
 profile on a fifteen-minute cooldown. The retry preserves completion history,
 and queued routines wait for Initialize to pass before resuming.
 
-A `You're getting popular!` like notice can slide over Chief Profile after the
-Settings check and hide Settings. Before refusing the switch, close it with its
-`Amazing!` button only when the title and the button are both visible, then
-look for Settings once more. Evidence: redacted
-`profile/popularity-popup-over-profile.png` (2026-12-05 live block).
+Opening Chief Profile can show a `You're getting popular!` like notice that
+hides Settings and the identity fields. Whenever Chief Profile is opened (for
+the identity check, the post-switch check, or the switch itself) and Settings is
+missing, close the notice with its `Amazing!` button, but only when the title and
+the button are both visible, then require Settings again. Evidence: redacted
+`profile/popularity-popup-over-profile.png` and
+`profile/popularity-popup-group-over-profile.png` (2026-12-05 live blocks).
 
 Offers such as Craftsman's Treasure can open a second or two after the city
 first renders. On 2026-12-05 one opened 4 ms after `Home screen found`, so the
