@@ -11,10 +11,14 @@ import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.engine.schedule.DelayedTask;
+import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.engine.nav.SearchConfigConstants;
+import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -167,6 +171,12 @@ public class PetAdventureChestRoutine extends DelayedTask {
 			clearObserveOnly();
 			logInfo("Re-reading Pet Adventure after an unverified start; Start will not be sent on this visit.");
 			rescheduleForChestCompletion();
+			return;
+		}
+		Integer attempts = readRemainingAttempts();
+		if (attempts != null && attempts == 0) {
+			logInfo("No Pet Adventure attempts remain today; this visit only claims.");
+			rescheduleWithoutAttempts();
 			return;
 		}
 		startAvailableChests();
@@ -450,8 +460,10 @@ public class PetAdventureChestRoutine extends DelayedTask {
 				SearchConfigConstants.DEFAULT_SINGLE);
 
 		if (noAttemptsMessage.isFound()) {
-			logInfo("No more adventure attempts available. Rescheduling for next game reset");
-			rescheduleToGameReset();
+			logInfo("No more adventure attempts available; returning to the map to read running countdowns.");
+			pressBack();
+			sleepTask(500);
+			rescheduleWithoutAttempts();
 			return ChestStartResult.NO_ATTEMPTS;
 		}
 
@@ -466,30 +478,81 @@ public class PetAdventureChestRoutine extends DelayedTask {
 	// ========================================================================
 
 	/**
-	 * Reschedules the task for chest completion check (2 hours).
-	 * 
-	 * <p>
-	 * Used when chests have been started and we need to wait for them
-	 * to complete before claiming rewards.
+	 * Reschedules for the earliest running adventure, read from the map pin countdowns.
+	 * Falls back to two hours when no countdown can be read.
 	 */
 	private void rescheduleForChestCompletion() {
-		LocalDateTime nextCheck = LocalDateTime.now().plusHours(CHEST_COMPLETION_HOURS);
+		List<Duration> remaining = readRunningAdventureCountdowns();
+		LocalDateTime now = LocalDateTime.now();
+		LocalDateTime nextCheck = PetAdventureDecisions.nextCompletionCheck(
+				now, remaining, Duration.ofHours(CHEST_COMPLETION_HOURS));
 		reschedule(nextCheck);
-		logInfo("Rescheduled for chest completion check at " +
-				nextCheck.format(TIME_FORMATTER));
+		String basis = remaining.isEmpty()
+				? "no running countdown read; " + CHEST_COMPLETION_HOURS + "-hour fallback"
+				: "running countdowns " + remaining.stream()
+						.map(d -> GameTimeUtils.formatCountdown(now.plus(d)))
+						.toList();
+		logInfo("Rescheduled for chest completion check at " + nextCheck.format(DATETIME_FORMATTER)
+				+ " (" + basis + ")");
+	}
+
+	private List<Duration> readRunningAdventureCountdowns() {
+		List<ImageSearchResultData> timers = templateSearchHelper.locateAllPatterns(
+				TemplatesEnum.PETS_CHEST_ADVENTURE_TIMER,
+				ADVENTURE_TIMERS);
+		List<Duration> remaining = new ArrayList<>();
+		if (timers == null) {
+			return remaining;
+		}
+		for (ImageSearchResultData timer : timers) {
+			if (timer == null || !timer.isFound()) {
+				continue;
+			}
+			AreaData text = PetAdventureDecisions.pillTextArea(timer);
+			Duration countdown = durationHelper.attemptRecognition(
+					text.topLeft(),
+					text.bottomRight(),
+					2,
+					200L,
+					CommonOCRSettings.MARCH_QUEUE_TIMER_SETTINGS,
+					GameTimeUtils::isAcceptedFormat,
+					GameTimeUtils::parseDuration);
+			if (countdown == null) {
+				logDebug("Pet Adventure countdown unreadable at " + timer.getPoint());
+			} else {
+				remaining.add(countdown);
+			}
+		}
+		return remaining;
 	}
 
 	/**
-	 * Reschedules the task to the next game reset (00:00 UTC).
-	 * 
-	 * <p>
-	 * Used when all daily attempts have been exhausted.
+	 * With no attempts left, returns only to claim: after the earliest running adventure,
+	 * or at the game reset when that is sooner or nothing is running.
 	 */
-	private void rescheduleToGameReset() {
+	private void rescheduleWithoutAttempts() {
+		List<Duration> remaining = readRunningAdventureCountdowns();
 		LocalDateTime nextReset = GameTimeUtils.dailyResetTime();
-		reschedule(nextReset);
-		logInfo("Rescheduled to next game reset: " +
-				nextReset.format(DATETIME_FORMATTER));
+		LocalDateTime nextVisit = PetAdventureDecisions.nextVisitWithoutAttempts(
+				LocalDateTime.now(), remaining, nextReset);
+		reschedule(nextVisit);
+		logInfo("Rescheduled without attempts at " + nextVisit.format(DATETIME_FORMATTER)
+				+ (nextVisit.equals(nextReset) ? " (game reset)" : " (claim the earliest running adventure)"));
+	}
+
+	private Integer readRemainingAttempts() {
+		AreaData banner = PetAdventureDecisions.ATTEMPTS_BANNER_AREA;
+		String text = stringHelper.attemptRecognition(
+				banner.topLeft(),
+				banner.bottomRight(),
+				2,
+				200L,
+				CommonOCRSettings.PET_ADVENTURE_ATTEMPTS_SETTINGS,
+				read -> PetAdventureDecisions.remainingAttempts(read) != null,
+				read -> read);
+		Integer attempts = PetAdventureDecisions.remainingAttempts(text);
+		logDebug("Pet Adventure remaining attempts: " + (attempts == null ? "unreadable" : attempts));
+		return attempts;
 	}
 
 	/**

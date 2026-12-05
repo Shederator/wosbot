@@ -4,22 +4,32 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+
+import javax.imageio.ImageIO;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import dev.frostguard.api.configs.TemplatesEnum;
+import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
+import dev.frostguard.api.domain.RawImageData;
+import dev.frostguard.engine.nav.CommonOCRSettings;
+import dev.frostguard.vision.convert.GameTimeUtils;
+import dev.frostguard.vision.ocr.OcrEngine;
 import dev.frostguard.vision.match.OpenCvPatternLocator;
 
 /**
- * Saved Pet Adventure frames from 2026-10-01. After Start, In Adventure is
+ * Saved Pet Adventure frames from 2026-10-01 and 2026-12-05. After Start, In Adventure is
  * success. Map pins with a countdown pill are already running.
  */
 class PetAdventureFrameTest {
@@ -41,7 +51,8 @@ class PetAdventureFrameTest {
         for (String frame : List.of(
                 "in-adventure-lv3.png",
                 "in-adventure-lv2.png",
-                "in-adventure-lv3-evening.png")) {
+                "in-adventure-lv3-evening.png",
+                "in-adventure-lv3-lion.png")) {
             ImageSearchResultData overlay = locate(frame, TemplatesEnum.PETS_CHEST_IN_ADVENTURE);
             assertTrue(PetAdventureDecisions.inAdventureOverlay(overlay),
                     () -> frame + " score=" + overlay.getMatchPercentage());
@@ -92,6 +103,57 @@ class PetAdventureFrameTest {
                     () -> "idle pin still paired with a timer: " + describe(List.of(chest))
                             + " timers=" + describe(timers));
         }
+    }
+
+    @Test
+    void readsTheRemainingTimeFromEachRunningPinWithoutOpeningIt() throws Exception {
+        byte[] encoded = encoded("map-occupied-and-idle.png");
+        RawImageData frame = rgba(encoded);
+        List<Duration> remaining = new ArrayList<>();
+        for (ImageSearchResultData timer : timers(encoded)) {
+            AreaData text = PetAdventureDecisions.pillTextArea(timer);
+            String clock = OcrEngine.recognizeText(frame, text.topLeft(), text.bottomRight(),
+                    CommonOCRSettings.MARCH_QUEUE_TIMER_SETTINGS);
+            assertTrue(GameTimeUtils.isAcceptedFormat(clock), () -> "Rejected pill text: " + clock);
+            remaining.add(GameTimeUtils.parseDuration(clock));
+        }
+
+        assertEquals(List.of(Duration.parse("PT2H50M49S"), Duration.parse("PT2H50M51S")),
+                remaining.stream().sorted().toList());
+    }
+
+    @Test
+    void readsTheRemainingAttemptsBannerAndNothingOffTheMap() throws Exception {
+        assertEquals(0, attempts(encoded("map-occupied-and-idle.png")));
+        assertEquals(4, attempts(encodedFrom("/live-regressions-20260818/pet-adventure.png")));
+        // Second account, other pin layout: idle pins and a finished chest, nothing running.
+        byte[] otherAccount = encoded("map-four-attempts-completed-20261205.png");
+        assertEquals(4, attempts(otherAccount));
+        assertEquals(List.of(), timers(otherAccount), "no running countdown on this map");
+        assertEquals(null, attempts(encoded("in-adventure-lv3.png")));
+    }
+
+    private Integer attempts(byte[] encoded) throws Exception {
+        AreaData banner = PetAdventureDecisions.ATTEMPTS_BANNER_AREA;
+        String text = OcrEngine.recognizeText(rgba(encoded), banner.topLeft(), banner.bottomRight(),
+                CommonOCRSettings.PET_ADVENTURE_ATTEMPTS_SETTINGS);
+        return PetAdventureDecisions.remainingAttempts(text);
+    }
+
+    private RawImageData rgba(byte[] encoded) throws IOException {
+        BufferedImage image = ImageIO.read(new ByteArrayInputStream(encoded));
+        byte[] rgba = new byte[image.getWidth() * image.getHeight() * 4];
+        int offset = 0;
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                int rgb = image.getRGB(x, y);
+                rgba[offset++] = (byte) ((rgb >> 16) & 0xFF);
+                rgba[offset++] = (byte) ((rgb >> 8) & 0xFF);
+                rgba[offset++] = (byte) (rgb & 0xFF);
+                rgba[offset++] = (byte) 0xFF;
+            }
+        }
+        return RawImageData.capture(rgba, image.getWidth(), image.getHeight(), 32);
     }
 
     private ImageSearchResultData locate(String frame, TemplatesEnum template) throws IOException {
