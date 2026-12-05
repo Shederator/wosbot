@@ -120,3 +120,9 @@ selection, after which Initialize requires a fresh identity read. A failed
 selection or identity check saves a best-effort startup snapshot and puts the
 profile on a fifteen-minute cooldown. The retry preserves completion history,
 and queued routines wait for Initialize to pass before resuming.
+
+A `You're getting popular!` like notice can slide over Chief Profile after the
+Settings check and hide Settings. Before refusing the switch, close it with its
+`Amazing!` button only when the title and the button are both visible, then
+look for Settings once more. Evidence: redacted
+`profile/popularity-popup-over-profile.png` (2026-12-05 live block).
