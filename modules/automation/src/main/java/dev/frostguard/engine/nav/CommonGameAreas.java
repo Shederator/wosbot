@@ -265,6 +265,11 @@ public final class CommonGameAreas {
 
     public static final AreaData PROFILE_SETTINGS_BUTTON_AREA =
             region(540, 1150, 720, 1250);
+    // "You're getting popular!" like notice that can slide over Chief Profile after it opens.
+    public static final AreaData PROFILE_POPULARITY_TITLE_AREA =
+            region(60, 320, 660, 440);
+    public static final AreaData PROFILE_POPULARITY_BUTTON_AREA =
+            region(180, 770, 540, 880);
     public static final AreaData PROFILE_SETTINGS_SWITCH_CHARACTER_BUTTON_AREA =
             region(30, 280, 340, 380);
     public static final AreaData PROFILE_SETTINGS_SWITCH_CHARACTER_CHARACTER_LIST_AREA =

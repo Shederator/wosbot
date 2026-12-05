@@ -113,7 +113,10 @@ public class CharacterSwitchHelper {
             log.warn("No usable character name is configured for roster lookup");
             return false;
         }
-        if (!tapTemplate(TemplatesEnum.GAME_PROFILE_SETTINGS_BUTTON, CommonGameAreas.PROFILE_SETTINGS_BUTTON_AREA)) {
+        if (!tapTemplate(TemplatesEnum.GAME_PROFILE_SETTINGS_BUTTON, CommonGameAreas.PROFILE_SETTINGS_BUTTON_AREA)
+                && !(dismissPopularityNotice()
+                        && tapTemplate(TemplatesEnum.GAME_PROFILE_SETTINGS_BUTTON,
+                                CommonGameAreas.PROFILE_SETTINGS_BUTTON_AREA))) {
             log.warn("Settings button not found in Chief Profile");
             return false;
         }
@@ -164,6 +167,25 @@ public class CharacterSwitchHelper {
         }
         emu.pressBack(dev);
         return true;
+    }
+
+    /**
+     * Closes the "You're getting popular!" notice, which can appear over Chief Profile after it
+     * opened and hide Settings. Taps only when both its title and its button are on screen.
+     */
+    private boolean dismissPopularityNotice() {
+        if (!findTemplate(TemplatesEnum.GAME_PROFILE_POPULARITY_TITLE,
+                CommonGameAreas.PROFILE_POPULARITY_TITLE_AREA).isFound()) {
+            return false;
+        }
+        ImageSearchResultData button = findTemplate(TemplatesEnum.GAME_PROFILE_POPULARITY_AMAZING_BUTTON,
+                CommonGameAreas.PROFILE_POPULARITY_BUTTON_AREA);
+        if (!button.isFound()) {
+            log.warn("Popularity notice covers Chief Profile but its button was not found");
+            return false;
+        }
+        log.info("Closing the popularity notice that covers Chief Profile");
+        return taps.tapInside(button, 1, 800);
     }
 
     private boolean profileVisible() {
