@@ -66,6 +66,18 @@ class CloseableStartupOverlayDetectionTest {
     }
 
     @Test
+    void detectsCraftsmanOfferThatOpenedAfterTheHomeScreenOverChiefProfile() throws IOException {
+        // 2026-12-05: opened just after home; the settled-home re-check must close it via this cross.
+        List<CloseCrossDetector.Detection> detections = InitializeRoutine.locateCloseableStartupControls(
+                rawRgbaFrame(frame("/startup/craftsman-treasure-after-home-20261205.png")));
+
+        assertTrue(detections.stream().anyMatch(candidate ->
+                        Math.abs(candidate.center().getX() - 664) <= 8
+                                && Math.abs(candidate.center().getY() - 229) <= 8),
+                () -> "expected Craftsman close cross near (664,229), got " + detections);
+    }
+
+    @Test
     void detectsMyriadBazaarHighCloseControlInTheGenericStartupBand() throws IOException {
         String fixture = "/startup/myriad-bazaar-overlay-20261017.png";
         RawImageData frame = rawRgbaFrame(frame(fixture));

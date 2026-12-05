@@ -99,6 +99,8 @@ public class InitializeRoutine extends DelayedTask {
 	private static final int MAX_CLOSEABLE_OVERLAY_DISMISSALS = 3;
 	private static final int MAX_TREK_EXIT_HINT_DISMISSALS = 3;
 	private static final int UNKNOWN_BLOCKER_BACK_SETTLE_MS = 2000;
+	// Offers and notices can open a second or two after the city first renders.
+	private static final int HOME_SETTLE_BEFORE_CHARACTER_CHECK_MS = 3000;
 	private static final int MAX_UNKNOWN_BLOCKER_POSTCONDITION_ATTEMPTS = 3;
 	private static final int STARTUP_PATTERN_THRESHOLD = 90;
 
@@ -915,6 +917,9 @@ public class InitializeRoutine extends DelayedTask {
 				&& (profile.getCharacterId() == null || profile.getCharacterId().isBlank())) {
 			return;
 		}
+		if (!waitForSettledHomeScreen()) {
+			throw characterCooldown("Home screen was not stable before the character check");
+		}
 
 		MatchStatus initial = characterSwitchHelper.inspectCurrentCharacter(profile);
 		if (initial == MatchStatus.MATCH) {
@@ -931,6 +936,17 @@ public class InitializeRoutine extends DelayedTask {
 		if (!waitForHomeScreen() || characterSwitchHelper.inspectCurrentCharacter(profile) != MatchStatus.MATCH) {
 			throw characterCooldown("Active character identity was not verified after switching");
 		}
+	}
+
+	/**
+	 * Waits for late startup popups before opening Chief Profile, then requires the home screen
+	 * again from a fresh frame. The normal startup handlers close anything that opened meanwhile.
+	 */
+	private boolean waitForSettledHomeScreen() {
+		sleepTask(HOME_SETTLE_BEFORE_CHARACTER_CHECK_MS);
+		logInfo("Re-checking the home screen after " + HOME_SETTLE_BEFORE_CHARACTER_CHECK_MS
+				+ " ms so late startup popups are handled before the character check.");
+		return waitForHomeScreen();
 	}
 
 	private ProfileCooldownException characterCooldown(String reason) {

@@ -126,3 +126,11 @@ Settings check and hide Settings. Before refusing the switch, close it with its
 `Amazing!` button only when the title and the button are both visible, then
 look for Settings once more. Evidence: redacted
 `profile/popularity-popup-over-profile.png` (2026-12-05 live block).
+
+Offers such as Craftsman's Treasure can open a second or two after the city
+first renders. On 2026-12-05 one opened 4 ms after `Home screen found`, so the
+avatar tap did not open Chief Profile and the identity was unknown. Initialize
+therefore waits three seconds after the first home match and runs the full
+home-screen wait again, so the normal startup handlers (close cross, Welcome
+back, one bounded Back) deal with late popups before the character check.
+Evidence: `startup/craftsman-treasure-after-home-20261205.png`.
