@@ -70,6 +70,8 @@ public class GatherRoutine extends DelayedTask {
     private static final int LOWER_BOUND_RECHECK_BUFFER_MINUTES = 1;
     private static final int GATHER_RETURN_BUFFER_MINUTES = 5;
     private static final int UNKNOWN_MARCH_RETRY_MINUTES = 5;
+    // No troops at home and no readable march timer: nothing can change within a few minutes.
+    private static final int NO_TROOPS_UNKNOWN_RETRY_MINUTES = 15;
     private static final int STATIONED_MARCH_RETRY_MINUTES = 60;
     private static final MarchSlotAvailabilityEstimator.Settings MARCH_SLOT_ESTIMATE_SETTINGS =
             new MarchSlotAvailabilityEstimator.Settings(
@@ -251,7 +253,7 @@ public class GatherRoutine extends DelayedTask {
         GatherFillResult fillResult = fillQueues(activeGatherCount, idleSlotCount, activeMarches);
 
         // 3. Save & Finalize
-        finalizeReschedule(fillResult);
+        finalizeReschedule(fillResult, marchSnapshot);
     }
 
     // ================= CONFIGURATION =================
@@ -910,7 +912,7 @@ public class GatherRoutine extends DelayedTask {
         return activeGatherCount >= configuredQueueLimit;
     }
 
-    private void finalizeReschedule(GatherFillResult fillResult) {
+    private void finalizeReschedule(GatherFillResult fillResult, GatherMarchSnapshot startSnapshot) {
         if (GatherSameTargetRetryPolicy.requiresCooldown(
                 fillResult.sameTargetBlocked(), fillResult.unfilledSlots())) {
             LocalDateTime retryAt = LocalDateTime.now()
@@ -932,7 +934,8 @@ public class GatherRoutine extends DelayedTask {
             reschedule(earliestReschedule);
             return;
         }
-        LocalDateTime nextGatherCheck = resolveEarliestGatherRedeployTime();
+        LocalDateTime nextGatherCheck = earliestKnownRedeploy(resolveEarliestGatherRedeployTime(),
+                startSnapshot.earliestGatherCheckAt(), startSnapshot.nextCheckAt());
         if (nextGatherCheck != null) {
             LocalDateTime scheduleAt = nextGatherCheck.plusMinutes(TROOP_RETURN_MARGIN_MINUTES);
             String reason = fillResult.stoppedForNoTroops()
@@ -948,8 +951,28 @@ public class GatherRoutine extends DelayedTask {
                     GameTimeUtils.formatCountdown(scheduleAt), TROOP_RETURN_MARGIN_MINUTES));
             reschedule(scheduleAt);
         } else {
-            reschedule(LocalDateTime.now().plusMinutes(5));
+            LocalDateTime retryAt = LocalDateTime.now().plusMinutes(fillResult.stoppedForNoTroops()
+                    ? NO_TROOPS_UNKNOWN_RETRY_MINUTES
+                    : UNKNOWN_MARCH_RETRY_MINUTES);
+            logInfo(String.format(
+                    "Gather fill finished: deployed=%d noNode=%d blocked=%d noTroops=%s. No march return time is known; retrying at %s.",
+                    fillResult.deployed(), fillResult.noNode(), fillResult.blocked(),
+                    fillResult.stoppedForNoTroops(), GameTimeUtils.formatCountdown(retryAt)));
+            reschedule(retryAt);
         }
+    }
+
+    /**
+     * The end-of-run march read can fail on the screen a failed deploy leaves behind; live it
+     * returned nothing after "No deployable troops", so Gather searched every five minutes while
+     * the only march had 2h left. The read from the start of the run is still a valid bound.
+     */
+    static LocalDateTime earliestKnownRedeploy(LocalDateTime endOfRunRead,
+            LocalDateTime startGatherCheck, LocalDateTime startNextCheck) {
+        if (endOfRunRead != null) {
+            return endOfRunRead;
+        }
+        return startGatherCheck != null ? startGatherCheck : startNextCheck;
     }
 
     private LocalDateTime resolveEarliestGatherRedeployTime() {
