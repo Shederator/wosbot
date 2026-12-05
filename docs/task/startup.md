@@ -114,7 +114,11 @@ slot.
 When a character identity is configured, Initialize reads it from Chief Profile
 after verifying the Settings control. A configured ID takes precedence over a
 name. Name-only profiles use a full-name comparison that removes an explicit
-three-character bracketed alliance tag and preserves punctuation. Unreadable
+three-character bracketed alliance tag and preserves punctuation. It tolerates
+only OCR noise: spacing, a trailing symbol-only token (such as `[ABC]Nimbus _`), and
+one misread letter or digit in names of six or more characters. Extra or missing
+characters never match, so `Snow` is not `Snowfall` and `Nimbus` is not
+`Nimbus2`. Unreadable
 identity blocks Initialize. A verified mismatch can launch name-based roster
 selection, after which Initialize requires a fresh identity read. A failed
 selection or identity check saves a best-effort startup snapshot and puts the
