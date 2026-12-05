@@ -138,5 +138,7 @@ first renders. On 2026-12-05 one opened 4 ms after `Home screen found`, so the
 avatar tap did not open Chief Profile and the identity was unknown. Initialize
 therefore waits three seconds after the first home match and runs the full
 home-screen wait again, so the normal startup handlers (close cross, Welcome
-back, one bounded Back) deal with late popups before the character check.
+back, one bounded Back) deal with late popups before the character check. The
+identity check after a character switch uses the same settled wait, because the
+reload shows the same late offers (live, 2026-12-05).
 Evidence: `startup/craftsman-treasure-after-home-20261205.png`.

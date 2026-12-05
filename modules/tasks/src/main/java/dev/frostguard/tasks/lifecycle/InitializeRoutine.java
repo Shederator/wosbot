@@ -933,7 +933,7 @@ public class InitializeRoutine extends DelayedTask {
 		}
 
 		sleepTask(CharacterSwitchHelper.CHARACTER_SWITCH_RELOAD_DELAY_MS);
-		if (!waitForHomeScreen() || characterSwitchHelper.inspectCurrentCharacter(profile) != MatchStatus.MATCH) {
+		if (!waitForSettledHomeScreen() || characterSwitchHelper.inspectCurrentCharacter(profile) != MatchStatus.MATCH) {
 			throw characterCooldown("Active character identity was not verified after switching");
 		}
 	}
