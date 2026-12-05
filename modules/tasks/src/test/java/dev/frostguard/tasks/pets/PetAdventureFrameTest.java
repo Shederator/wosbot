@@ -19,7 +19,7 @@ import dev.frostguard.api.domain.PointData;
 import dev.frostguard.vision.match.OpenCvPatternLocator;
 
 /**
- * Saved Pet Adventure frames from 2026-10-01. After Start, In Adventure is
+ * Saved Pet Adventure frames from 2026-10-01 and 2026-12-05. After Start, In Adventure is
  * success. Map pins with a countdown pill are already running.
  */
 class PetAdventureFrameTest {
@@ -41,7 +41,8 @@ class PetAdventureFrameTest {
         for (String frame : List.of(
                 "in-adventure-lv3.png",
                 "in-adventure-lv2.png",
-                "in-adventure-lv3-evening.png")) {
+                "in-adventure-lv3-evening.png",
+                "in-adventure-lv3-lion.png")) {
             ImageSearchResultData overlay = locate(frame, TemplatesEnum.PETS_CHEST_IN_ADVENTURE);
             assertTrue(PetAdventureDecisions.inAdventureOverlay(overlay),
                     () -> frame + " score=" + overlay.getMatchPercentage());
