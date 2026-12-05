@@ -110,3 +110,39 @@ failure budget. The queue keeps the requested next run, force-stops only the
 game process, releases the emulator slot, and reacquires it before resuming. If
 slot release fails, it retains lease ownership instead of acquiring a second
 slot.
+
+When a character identity is configured, Initialize reads it from Chief Profile
+after verifying the Settings control. A configured ID takes precedence over a
+name. Name-only profiles use a full-name comparison that removes an explicit
+three-character bracketed alliance tag and preserves punctuation. It tolerates
+only OCR noise: spacing, a trailing symbol-only token (live `[HOT]Vision _`), and
+one misread letter or digit in names of six or more characters. Extra or missing
+characters never match, so `Snow` is not `Snowfall` and `Vision` is not
+`Vision2`. Unreadable
+identity blocks Initialize. A verified mismatch can launch name-based roster
+selection, after which Initialize requires a fresh identity read. A failed
+selection or identity check saves a best-effort startup snapshot and puts the
+profile on a fifteen-minute cooldown. The retry preserves completion history,
+and queued routines wait for Initialize to pass before resuming.
+
+Opening Chief Profile can show a `You're getting popular!` like notice that
+hides Settings and the identity fields. Whenever Chief Profile is opened (for
+the identity check, the post-switch check, or the switch itself) and Settings is
+missing, close the notice with its `Amazing!` button, but only when the title and
+the button are both visible, then require Settings again. Evidence: redacted
+`profile/popularity-popup-over-profile.png` and
+`profile/popularity-popup-group-over-profile.png` (2026-12-05 live blocks).
+
+Offers such as Craftsman's Treasure can open a second or two after the city
+first renders. On 2026-12-05 one opened 4 ms after `Home screen found`, so the
+avatar tap did not open Chief Profile and the identity was unknown. Initialize
+therefore waits three seconds after the first home match and runs the full
+home-screen wait again, so the normal startup handlers (close cross, Welcome
+back, one bounded Back) deal with late popups before the character check. The
+identity check after a character switch uses the same settled wait, because the
+reload shows the same late offers (live, 2026-12-05). An offer can still open
+after the settle wait (about ten seconds into a reload), so an unreadable
+identity gets one recovery through the same startup handlers and one more
+read. Only then does it cause the cooldown. A match or a mismatch is never
+retried.
+Evidence: `startup/craftsman-treasure-after-home-20261205.png`.

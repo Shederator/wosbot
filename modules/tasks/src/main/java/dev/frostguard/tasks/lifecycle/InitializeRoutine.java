@@ -17,6 +17,7 @@ import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.helper.CharacterSwitchHelper;
+import dev.frostguard.engine.helper.CharacterSwitchHelper.MatchStatus;
 import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.vision.convert.ImageConverter;
@@ -28,6 +29,7 @@ import java.io.IOException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 /**
  * Initialize task that starts the bot and prepares the game for automation.
@@ -98,6 +100,8 @@ public class InitializeRoutine extends DelayedTask {
 	private static final int MAX_CLOSEABLE_OVERLAY_DISMISSALS = 3;
 	private static final int MAX_TREK_EXIT_HINT_DISMISSALS = 3;
 	private static final int UNKNOWN_BLOCKER_BACK_SETTLE_MS = 2000;
+	// Offers and notices can open a second or two after the city first renders.
+	private static final int HOME_SETTLE_BEFORE_CHARACTER_CHECK_MS = 3000;
 	private static final int MAX_UNKNOWN_BLOCKER_POSTCONDITION_ATTEMPTS = 3;
 	private static final int STARTUP_PATTERN_THRESHOLD = 90;
 
@@ -172,11 +176,7 @@ public class InitializeRoutine extends DelayedTask {
 			return;
 		}
 		
-		// Verify and switch character if needed (before reading stamina)
-		if (!verifyAndSwitchCharacter()) {
-			// Character verification/switching failed - already handled
-			return;
-		}
+		verifyAndSwitchCharacter();
 		
 		// All checks passed - complete initialization
 		handleInitializationSuccess();
@@ -897,9 +897,13 @@ public class InitializeRoutine extends DelayedTask {
 	 * does not replace the cooldown.
 	 */
 	private StartupBlockerSnapshots.Retention retainTerminalSnapshot(String type) {
+		return retainTerminalSnapshot(type, lastStartupFrame);
+	}
+
+	private StartupBlockerSnapshots.Retention retainTerminalSnapshot(String type, RawImageData decisionFrame) {
 		StartupBlockerSnapshots.Retention retention = StartupBlockerSnapshots.retain(
 				startupSnapshots,
-				lastStartupFrame,
+				decisionFrame,
 				() -> captureStartupFrame("terminal startup snapshot"),
 				type,
 				Instant.now());
@@ -909,74 +913,77 @@ public class InitializeRoutine extends DelayedTask {
 		return retention;
 	}
 
+	private void verifyAndSwitchCharacter() {
+		if ((profile.getCharacterName() == null || profile.getCharacterName().isBlank())
+				&& (profile.getCharacterId() == null || profile.getCharacterId().isBlank())) {
+			return;
+		}
+		if (!waitForSettledHomeScreen()) {
+			throw characterCooldown("Home screen was not stable before the character check");
+		}
+
+		MatchStatus initial = inspectCharacter();
+		if (initial == MatchStatus.MATCH) {
+			return;
+		}
+		if (initial == MatchStatus.UNKNOWN) {
+			throw characterCooldown("Active character identity could not be read");
+		}
+		if (!characterSwitchHelper.switchToCharacter(profile)) {
+			throw characterCooldown("Configured character could not be selected safely");
+		}
+
+		sleepTask(CharacterSwitchHelper.CHARACTER_SWITCH_RELOAD_DELAY_MS);
+		if (!waitForSettledHomeScreen() || inspectCharacter() != MatchStatus.MATCH) {
+			throw characterCooldown("Active character identity was not verified after switching");
+		}
+	}
+
+	private MatchStatus inspectCharacter() {
+		return inspectWithOneRecovery(
+				() -> characterSwitchHelper.inspectCurrentCharacter(profile),
+				() -> {
+					logInfo("Chief Profile was not verified; handling startup popups once and re-reading the identity.");
+					return waitForHomeScreen();
+				});
+	}
+
 	/**
-	 * Verifies and switches character if needed.
-	 * 
-	 * <p>
-	 * This method:
-	 * <ol>
-	 * <li>Verifies current character matches profile configuration</li>
-	 * <li>If character doesn't match, switches to correct character</li>
-	 * <li>If character matches or config not set, continues normally</li>
-	 * </ol>
-	 * 
-	 * <p>
-	 * If character switching fails (character not found), the emulator is closed
-	 * and the method returns false. The queue will continue to the next profile.
-	 * 
-	 * <p>
-	 * If character switch is successful, waits for game to reload and re-checks
-	 * home screen before returning true.
-	 * 
-	 * @return true if character verification/switching succeeded, false if failed
+	 * Offers can open several seconds after the home screen, so a fixed settle wait cannot catch
+	 * them all. An unreadable identity gets one recovery through the normal startup handlers
+	 * (verified close cross, Welcome back, one bounded Back) and one more read. A mismatch or a
+	 * match is final, and a failed recovery stays unknown.
 	 */
-	private boolean verifyAndSwitchCharacter() {
-		// Check if character configuration is set
-		String characterName = profile.getCharacterName();
-		String characterId = profile.getCharacterId();
-		
-		// If no character info is configured, skip verification
-		if ((characterName == null || characterName.isEmpty()) &&
-			(characterId == null || characterId.isEmpty())) {
-			logInfo("No character configuration found. Skipping character verification.");
-			return true; // Continue with initialization
+	static MatchStatus inspectWithOneRecovery(Supplier<MatchStatus> inspect, BooleanSupplier recoverHome) {
+		MatchStatus status = inspect.get();
+		if (status != MatchStatus.UNKNOWN) {
+			return status;
 		}
-		
-		// Verify current character
-		boolean characterMatches = characterSwitchHelper.verifyCurrentCharacter(profile);
-		
-		if (!characterMatches) {
-			logInfo("Current character does not match profile configuration. Switching character...");
-			
-			// Switch to correct character
-			boolean switchSuccess = characterSwitchHelper.switchToCharacter(profile);
-			
-			if (!switchSuccess) {
-				// Character not found - emulator already closed by helper
-				// According to requirements: do not retry, continue to next profile
-				logError("Character switching failed. Character not found. Continuing to next profile.");
-				// Reset isStarted flag since emulator was closed
-				isStarted = false;
-				// Do not set recurring=true - let queue continue to next profile
-				return false;
-			}
-			
-			// Character switch successful, wait for game to reload
-			logInfo("Character switch successful. Waiting for game to reload...");
-			sleepTask(CharacterSwitchHelper.CHARACTER_SWITCH_RELOAD_DELAY_MS);
-			
-			// Re-check home screen after character switch
-			if (!waitForHomeScreen()) {
-				// Home screen not found after character switch
-				return false;
-			}
-			
-			logInfo("Home screen verified after character switch.");
-		} else {
-			logInfo("Character verification passed - correct character is active.");
-		}
-		
-		return true;
+		return recoverHome.getAsBoolean() ? inspect.get() : MatchStatus.UNKNOWN;
+	}
+
+	/**
+	 * Waits for late startup popups before opening Chief Profile, then requires the home screen
+	 * again from a fresh frame. The normal startup handlers close anything that opened meanwhile.
+	 */
+	private boolean waitForSettledHomeScreen() {
+		sleepTask(HOME_SETTLE_BEFORE_CHARACTER_CHECK_MS);
+		logInfo("Re-checking the home screen after " + HOME_SETTLE_BEFORE_CHARACTER_CHECK_MS
+				+ " ms so late startup popups are handled before the character check.");
+		return waitForHomeScreen();
+	}
+
+	private ProfileCooldownException characterCooldown(String reason) {
+		isStarted = false;
+		LocalDateTime retryAt = LocalDateTime.now().plus(StartupRecoveryPolicy.UNKNOWN_BLOCKER_COOLDOWN);
+		StartupBlockerSnapshots.Retention snapshot = retainTerminalSnapshot(
+				StartupBlockerSnapshots.TYPE_INITIALIZE_BLOCKED, null);
+		logWarning("Character initialization blocked for profile=" + profile.getName()
+				+ ", expected=configured active character, observed=" + reason
+				+ ", fallback=stop-game-and-release-slot, retryAt=" + retryAt
+				+ ", snapshot=" + snapshot.logToken() + ", snapshotBasis=" + snapshot.basis());
+		return new ProfileCooldownException(reason, retryAt)
+				.withEvidencePath(snapshot.saved() ? snapshot.relativePath() : "");
 	}
 
 	/**
