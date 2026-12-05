@@ -4,18 +4,28 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+
+import javax.imageio.ImageIO;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import dev.frostguard.api.configs.TemplatesEnum;
+import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
+import dev.frostguard.api.domain.RawImageData;
+import dev.frostguard.engine.nav.CommonOCRSettings;
+import dev.frostguard.vision.convert.GameTimeUtils;
+import dev.frostguard.vision.ocr.OcrEngine;
 import dev.frostguard.vision.match.OpenCvPatternLocator;
 
 /**
@@ -93,6 +103,39 @@ class PetAdventureFrameTest {
                     () -> "idle pin still paired with a timer: " + describe(List.of(chest))
                             + " timers=" + describe(timers));
         }
+    }
+
+    @Test
+    void readsTheRemainingTimeFromEachRunningPinWithoutOpeningIt() throws Exception {
+        byte[] encoded = encoded("map-occupied-and-idle.png");
+        RawImageData frame = rgba(encoded);
+        List<Duration> remaining = new ArrayList<>();
+        for (ImageSearchResultData timer : timers(encoded)) {
+            AreaData text = PetAdventureDecisions.pillTextArea(timer);
+            String clock = OcrEngine.recognizeText(frame, text.topLeft(), text.bottomRight(),
+                    CommonOCRSettings.MARCH_QUEUE_TIMER_SETTINGS);
+            assertTrue(GameTimeUtils.isAcceptedFormat(clock), () -> "Rejected pill text: " + clock);
+            remaining.add(GameTimeUtils.parseDuration(clock));
+        }
+
+        assertEquals(List.of(Duration.parse("PT2H50M49S"), Duration.parse("PT2H50M51S")),
+                remaining.stream().sorted().toList());
+    }
+
+    private RawImageData rgba(byte[] encoded) throws IOException {
+        BufferedImage image = ImageIO.read(new ByteArrayInputStream(encoded));
+        byte[] rgba = new byte[image.getWidth() * image.getHeight() * 4];
+        int offset = 0;
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                int rgb = image.getRGB(x, y);
+                rgba[offset++] = (byte) ((rgb >> 16) & 0xFF);
+                rgba[offset++] = (byte) ((rgb >> 8) & 0xFF);
+                rgba[offset++] = (byte) (rgb & 0xFF);
+                rgba[offset++] = (byte) 0xFF;
+            }
+        }
+        return RawImageData.capture(rgba, image.getWidth(), image.getHeight(), 32);
     }
 
     private ImageSearchResultData locate(String frame, TemplatesEnum template) throws IOException {

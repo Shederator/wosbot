@@ -1,7 +1,10 @@
 package dev.frostguard.tasks.pets;
 
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.List;
 
+import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
 
@@ -28,6 +31,17 @@ final class PetAdventureDecisions {
 
     static final int TIMER_MAX_DY = 200;
 
+    /** White "HH:MM:SS" text to the right of the pill clock, relative to the clock's hit centre. */
+    static final int PILL_TEXT_MIN_DX = 12;
+    static final int PILL_TEXT_MAX_DX = 130;
+    static final int PILL_TEXT_HALF_HEIGHT = 16;
+
+    /** Arrive just after the earliest adventure finishes so its chest is claimable. */
+    static final Duration COMPLETION_MARGIN = Duration.ofSeconds(30);
+    static final Duration MIN_COMPLETION_RECHECK = Duration.ofMinutes(1);
+    /** Longer than any adventure; a larger read is treated as an OCR error. */
+    static final Duration MAX_ADVENTURE_REMAINING = Duration.ofHours(12);
+
     private PetAdventureDecisions() {
     }
 
@@ -50,5 +64,35 @@ final class PetAdventureDecisions {
             }
         }
         return false;
+    }
+
+    static AreaData pillTextArea(ImageSearchResultData timer) {
+        return new AreaData(
+                new PointData(timer.getHitX() + PILL_TEXT_MIN_DX, timer.getHitY() - PILL_TEXT_HALF_HEIGHT),
+                new PointData(Math.min(719, timer.getHitX() + PILL_TEXT_MAX_DX),
+                        timer.getHitY() + PILL_TEXT_HALF_HEIGHT));
+    }
+
+    /**
+     * Next visit after the earliest running adventure finishes, or the fallback when no
+     * countdown was read.
+     */
+    static LocalDateTime nextCompletionCheck(LocalDateTime now, List<Duration> remaining, Duration fallback) {
+        Duration earliest = null;
+        if (remaining != null) {
+            for (Duration candidate : remaining) {
+                if (candidate == null || candidate.isNegative() || candidate.compareTo(MAX_ADVENTURE_REMAINING) > 0) {
+                    continue;
+                }
+                if (earliest == null || candidate.compareTo(earliest) < 0) {
+                    earliest = candidate;
+                }
+            }
+        }
+        if (earliest == null) {
+            return now.plus(fallback);
+        }
+        Duration wait = earliest.plus(COMPLETION_MARGIN);
+        return now.plus(wait.compareTo(MIN_COMPLETION_RECHECK) < 0 ? MIN_COMPLETION_RECHECK : wait);
     }
 }

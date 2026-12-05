@@ -11,10 +11,14 @@ import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.engine.schedule.DelayedTask;
+import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.engine.nav.SearchConfigConstants;
+import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -466,17 +470,52 @@ public class PetAdventureChestRoutine extends DelayedTask {
 	// ========================================================================
 
 	/**
-	 * Reschedules the task for chest completion check (2 hours).
-	 * 
-	 * <p>
-	 * Used when chests have been started and we need to wait for them
-	 * to complete before claiming rewards.
+	 * Reschedules for the earliest running adventure, read from the map pin countdowns.
+	 * Falls back to two hours when no countdown can be read.
 	 */
 	private void rescheduleForChestCompletion() {
-		LocalDateTime nextCheck = LocalDateTime.now().plusHours(CHEST_COMPLETION_HOURS);
+		List<Duration> remaining = readRunningAdventureCountdowns();
+		LocalDateTime now = LocalDateTime.now();
+		LocalDateTime nextCheck = PetAdventureDecisions.nextCompletionCheck(
+				now, remaining, Duration.ofHours(CHEST_COMPLETION_HOURS));
 		reschedule(nextCheck);
-		logInfo("Rescheduled for chest completion check at " +
-				nextCheck.format(TIME_FORMATTER));
+		String basis = remaining.isEmpty()
+				? "no running countdown read; " + CHEST_COMPLETION_HOURS + "-hour fallback"
+				: "running countdowns " + remaining.stream()
+						.map(d -> GameTimeUtils.formatCountdown(now.plus(d)))
+						.toList();
+		logInfo("Rescheduled for chest completion check at " + nextCheck.format(DATETIME_FORMATTER)
+				+ " (" + basis + ")");
+	}
+
+	private List<Duration> readRunningAdventureCountdowns() {
+		List<ImageSearchResultData> timers = templateSearchHelper.locateAllPatterns(
+				TemplatesEnum.PETS_CHEST_ADVENTURE_TIMER,
+				ADVENTURE_TIMERS);
+		List<Duration> remaining = new ArrayList<>();
+		if (timers == null) {
+			return remaining;
+		}
+		for (ImageSearchResultData timer : timers) {
+			if (timer == null || !timer.isFound()) {
+				continue;
+			}
+			AreaData text = PetAdventureDecisions.pillTextArea(timer);
+			Duration countdown = durationHelper.attemptRecognition(
+					text.topLeft(),
+					text.bottomRight(),
+					2,
+					200L,
+					CommonOCRSettings.MARCH_QUEUE_TIMER_SETTINGS,
+					GameTimeUtils::isAcceptedFormat,
+					GameTimeUtils::parseDuration);
+			if (countdown == null) {
+				logDebug("Pet Adventure countdown unreadable at " + timer.getPoint());
+			} else {
+				remaining.add(countdown);
+			}
+		}
+		return remaining;
 	}
 
 	/**

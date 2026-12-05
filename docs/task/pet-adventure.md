@@ -20,3 +20,13 @@ If Start disappears and `In Adventure` is missing (for example the stamina
 Obtain more sheet), the visit is unverified: the next run only claims and
 re-reads, and does not tap Start. Daily attempts exhausted uses the game
 reset.
+
+## Completion scheduling
+
+After a visit, read each running pin's countdown from its map pill: white
+`HH:MM:SS` to the right of the clock hit, `(+12,-16)`-`(+130,+16)`. No tap is
+needed. Schedule the next visit 30 seconds after the earliest countdown, but
+never sooner than 1 minute. Ignore reads above 12 hours. If no countdown can be
+read, use the 2-hour fallback. Evidence: `map-occupied-and-idle.png` reads
+`02:50:49` and `02:50:51`. When daily attempts are exhausted, the visit still
+waits for the game reset.
