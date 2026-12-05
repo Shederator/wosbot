@@ -2,6 +2,7 @@ package dev.frostguard.engine.helper;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Pattern;
 
 import dev.frostguard.api.configs.TemplatesEnum;
@@ -24,6 +25,8 @@ public class CharacterSwitchHelper {
     // Roster rows are about 230 px apart; both furnace templates can match the same row.
     static final int ROSTER_ROW_MERGE_DISTANCE_Y = 60;
     private static final Pattern ALLIANCE_TAG_PREFIX = Pattern.compile("^\\[[A-Za-z0-9]{3}\\]\\s*");
+    private static final Pattern TRAILING_SYMBOL_TOKENS = Pattern.compile("(\\s+[^\\p{L}\\p{N}\\s]+)+$");
+    private static final int MIN_LENGTH_FOR_MISREAD = 6;
     private static final Pattern ID_DIGITS = Pattern.compile("[0-9]+");
 
     public enum MatchStatus { MATCH, MISMATCH, UNKNOWN }
@@ -273,9 +276,44 @@ public class CharacterSwitchHelper {
                 .withArea(area).withMaxAttempts(3).withDelay(500).withThreshold(80).build());
     }
 
+    /**
+     * Compares a full name, tolerating only OCR noise: spacing, a trailing symbol-only token
+     * such as {@code "Vision _"}, and for names of at least {@value #MIN_LENGTH_FOR_MISREAD}
+     * characters one misread letter or digit. Insertions and deletions are never tolerated, so
+     * {@code Snow} cannot match {@code Snowfall} and {@code Vision} cannot match {@code Vision2}.
+     */
     static boolean nameMatch(String ocrText, String expected) {
-        String actual = normalizedName(ocrText);
-        return !actual.isEmpty() && actual.equalsIgnoreCase(normalizedName(expected));
+        String actual = comparableName(ocrText);
+        String wanted = comparableName(expected);
+        if (actual.isEmpty() || wanted.isEmpty()) {
+            return false;
+        }
+        return actual.equals(wanted) || singleMisread(actual, wanted);
+    }
+
+    private static String comparableName(String name) {
+        String base = normalizedName(name);
+        return TRAILING_SYMBOL_TOKENS.matcher(base).replaceFirst("")
+                .replaceAll("\\s+", "")
+                .toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean singleMisread(String actual, String wanted) {
+        if (actual.length() != wanted.length() || wanted.length() < MIN_LENGTH_FOR_MISREAD) {
+            return false;
+        }
+        int differences = 0;
+        for (int index = 0; index < wanted.length(); index++) {
+            char a = actual.charAt(index);
+            char w = wanted.charAt(index);
+            if (a == w) {
+                continue;
+            }
+            if (!Character.isLetterOrDigit(a) || !Character.isLetterOrDigit(w) || ++differences > 1) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static String normalizedName(String name) {

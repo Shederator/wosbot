@@ -125,6 +125,24 @@ class CharacterSwitchMatchPolicyTest {
 
 
         @Test
+        void toleratesRosterOcrNoiseSeenLive() {
+            // 2026-12-05 roster reads of the real names "Vision" and "BlackLotus".
+            assertTrue(CharacterSwitchHelper.nameMatch("[HOT]Vision _", "Vision"));
+            assertTrue(CharacterSwitchHelper.nameMatch("[EVL]Blac kLotus", "BlackLotus"));
+            assertTrue(CharacterSwitchHelper.nameMatch("[FOR]Pebb1es son", "Pebbles son"));
+        }
+
+        @Test
+        void neverToleratesExtraMissingOrShortNameCharacters() {
+            assertFalse(CharacterSwitchHelper.nameMatch("[HOT]Vision2", "Vision"));
+            assertFalse(CharacterSwitchHelper.nameMatch("[HOT]Visio", "Vision"));
+            assertFalse(CharacterSwitchHelper.nameMatch("Snaw", "Snow"));
+            assertFalse(CharacterSwitchHelper.nameMatch("Visian1", "Vision"));
+            assertFalse(CharacterSwitchHelper.nameMatch("Vesian", "Vision"));
+            assertFalse(CharacterSwitchHelper.nameMatch("Snow_Fox", "Snow-Fox"));
+        }
+
+        @Test
         @DisplayName("Matches base name across clan changes (alliance hops)")
         void matchesAcrossClanChanges() {
             // Player switched from [TAG] to [NAP], but base name remains Example Hero
