@@ -48,6 +48,10 @@ Initialization distinguishes startup blockers before attempting recovery:
   the exhaustion, and enters a 15-minute profile cooldown
   (`startup.emulator-launch-timeout`) with `ActionRequiredContext`, releasing the
   emulator slot lease and stopping launch lock re-acquisition.
+- A launch the backend rejects outright, such as a MuMu index that does not
+  exist (`player index not found`), counts as a failed attempt and reaches the
+  same cooldown. Before this, the rejection escaped as an unexpected error, kept
+  the slot and retried every five minutes (live, 2026-12-05).
 
 The generic `CloseCrossDetector` handles close controls in initialization,
 restricted to the measured `(540, 20)`–`(719, 280)` area. A full upper-right

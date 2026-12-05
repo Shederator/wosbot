@@ -28,6 +28,7 @@ import java.io.IOException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /**
  * Initialize task that starts the bot and prepares the game for automation.
@@ -209,6 +210,8 @@ public class InitializeRoutine extends DelayedTask {
 					},
 					this::checkPreemption,
 					StartupRecoveryPolicy.MAX_EMULATOR_BOOT_ATTEMPTS,
+					rejected -> logWarning("Emulator launch was rejected; counting it as a failed boot attempt: "
+							+ rejected.getMessage()),
 					this::deferEmulatorBootTimeout);
 			isStarted = true;
 			lastVerifiedStartupState = "emulator running";
@@ -243,6 +246,7 @@ public class InitializeRoutine extends DelayedTask {
 			Runnable retryDelay, Runnable checkPreemption) {
 		awaitEmulatorRunning(isRunning, launch, retryDelay, checkPreemption,
 				StartupRecoveryPolicy.MAX_EMULATOR_BOOT_ATTEMPTS,
+				rejected -> { },
 				() -> {
 					throw new ProfileCooldownException(
 							"Emulator failed to start after bounded launch attempts",
@@ -250,8 +254,14 @@ public class InitializeRoutine extends DelayedTask {
 				});
 	}
 
+	/**
+	 * A launch the backend rejects outright (for example a MuMu index that does not exist)
+	 * counts as a failed attempt, so it reaches the same bounded cooldown and slot release
+	 * instead of escaping as an unexpected error that keeps the slot and retries forever.
+	 */
 	static void awaitEmulatorRunning(BooleanSupplier isRunning, Runnable launch,
-			Runnable retryDelay, Runnable checkPreemption, int maxAttempts, Runnable onExhausted) {
+			Runnable retryDelay, Runnable checkPreemption, int maxAttempts,
+			Consumer<IllegalStateException> onLaunchRejected, Runnable onExhausted) {
 		for (int attempt = 1; attempt <= maxAttempts; attempt++) {
 			checkPreemption.run();
 			boolean running = isRunning.getAsBoolean();
@@ -259,7 +269,11 @@ public class InitializeRoutine extends DelayedTask {
 			if (running) {
 				return;
 			}
-			launch.run();
+			try {
+				launch.run();
+			} catch (IllegalStateException rejected) {
+				onLaunchRejected.accept(rejected);
+			}
 			checkPreemption.run();
 			retryDelay.run();
 		}

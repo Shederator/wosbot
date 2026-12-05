@@ -64,11 +64,72 @@ class InitializeEmulatorRetryTest {
                 delays::incrementAndGet,
                 () -> { },
                 3,
+                rejected -> { },
                 () -> exhausted.set(true));
 
         assertEquals(3, launches.get(), "must bound launch attempts to maxAttempts");
         assertEquals(3, delays.get(), "must delay after each failed attempt");
         assertTrue(exhausted.get(), "must invoke exhaustion handler when attempts exhausted");
+    }
+
+    @Test
+    void rejectedLaunchCountsAsAFailedAttemptAndReachesTheBoundedCooldown() {
+        // 2026-12-05 live: MuMu rejected a missing index ("player index not found"); the
+        // exception escaped the loop, kept the slot and retried every five minutes.
+        AtomicInteger launches = new AtomicInteger();
+        AtomicInteger rejections = new AtomicInteger();
+        AtomicInteger delays = new AtomicInteger();
+        AtomicBoolean exhausted = new AtomicBoolean();
+
+        InitializeRoutine.awaitEmulatorRunning(
+                () -> false,
+                () -> {
+                    launches.incrementAndGet();
+                    throw new IllegalStateException("MuMu launch failed for instance 9");
+                },
+                delays::incrementAndGet,
+                () -> { },
+                3,
+                rejected -> rejections.incrementAndGet(),
+                () -> exhausted.set(true));
+
+        assertEquals(3, launches.get());
+        assertEquals(3, rejections.get());
+        assertEquals(3, delays.get(), "a rejected launch must still wait before the next attempt");
+        assertTrue(exhausted.get(), "a rejected launch must end in the bounded cooldown");
+    }
+
+    @Test
+    void rejectedLaunchThatLaterSucceedsStillReturns() {
+        AtomicInteger launches = new AtomicInteger();
+        AtomicBoolean exhausted = new AtomicBoolean();
+
+        InitializeRoutine.awaitEmulatorRunning(
+                () -> launches.get() >= 2,
+                () -> {
+                    if (launches.incrementAndGet() == 1) {
+                        throw new IllegalStateException("manager busy");
+                    }
+                },
+                () -> { },
+                () -> { },
+                3,
+                rejected -> { },
+                () -> exhausted.set(true));
+
+        assertEquals(2, launches.get());
+        assertFalse(exhausted.get());
+    }
+
+    @Test
+    void defaultOverloadTurnsRejectedLaunchesIntoProfileCooldown() {
+        assertThrows(ProfileCooldownException.class, () -> InitializeRoutine.awaitEmulatorRunning(
+                () -> false,
+                () -> {
+                    throw new IllegalStateException("rejected");
+                },
+                () -> { },
+                () -> { }));
     }
 
     @Test
@@ -148,6 +209,7 @@ class InitializeEmulatorRetryTest {
                     }
                 },
                 3,
+                rejected -> { },
                 () -> exhausted.set(true)));
 
         assertFalse(exhausted.get(), "cancellation after final probe must prevent exhaustion invocation");
@@ -168,6 +230,7 @@ class InitializeEmulatorRetryTest {
                     }
                 },
                 3,
+                rejected -> { },
                 () -> { }));
     }
 }

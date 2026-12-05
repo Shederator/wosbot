@@ -51,6 +51,8 @@ public class SkipTutorialRoutine extends DelayedTask {
                     },
                     this::checkPreemption,
                     StartupRecoveryPolicy.MAX_EMULATOR_BOOT_ATTEMPTS,
+                    rejected -> logWarning("Emulator launch was rejected; counting it as a failed boot attempt: "
+                            + rejected.getMessage()),
                     this::deferEmulatorBootTimeout);
             isStarted = true;
             logInfo("Emulator is running.");
