@@ -69,13 +69,10 @@ public final class CommonOCRSettings {
     public static final OcrSettingsData INTEL_GAIN_SETTINGS =
             buildConfig("IntelGain: 0123456789", true, 0, 193, 0, TextLayout.SINGLE_LINE);
 
-    // red cooldown clock, isolated from illustrated skill backgrounds
-    public static final OcrSettingsData RED_DURATION_SETTINGS =
-            buildConfig("0123456789:", true, 243, 59, 59, TextLayout.SINGLE_LINE);
-
-    // Keep raw anti-aliased glyphs: colour isolation drops the slender "1" in wrapped "1d" timers.
-    public static final OcrSettingsData RED_MULTILINE_DURATION_SETTINGS =
-            buildConfig("0123456789d:", false, 0, 0, 0, TextLayout.SPARSE);
+    // Pet Skill "On cooldown: 1d 06:50:37" line on the plain panel background. Raw glyphs keep the
+    // slender "1"; the label letters stay so the parser can anchor the value after "cooldown".
+    public static final OcrSettingsData PET_SKILL_COOLDOWN_LINE_SETTINGS =
+            buildConfig("0123456789d: Oncolw", false, 0, 0, 0, TextLayout.SINGLE_LINE);
 
     // polar terror level: dark slate digits inside a pale pill
     public static final OcrSettingsData POLAR_LEVEL_SETTINGS =
