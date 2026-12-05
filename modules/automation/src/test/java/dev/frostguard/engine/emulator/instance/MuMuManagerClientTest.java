@@ -177,6 +177,21 @@ class MuMuManagerClientTest {
         }
     }
 
+    @Test
+    void repeatedProbeFailuresReportNotRunningUntilTheInstanceRecovers() {
+        Script script = new Script();
+        for (int probe = 0; probe < 3; probe++) {
+            script.responses.add(new ProcessResult(-200, "", false));
+        }
+        script.responses.add(ok(RUNNING_INFO));
+        MuMuEmulatorInstance backend = backend(script.client);
+        assertFalse(backend.isRunning("0"));
+        assertFalse(backend.isRunning("0"));
+        assertFalse(backend.isRunning("0"));
+        assertTrue(backend.isRunning("0"));
+        assertEquals(4, script.commands.size());
+    }
+
     private static MuMuEmulatorInstance backend(MuMuManagerClient client) {
         return new MuMuEmulatorInstance("test-manager", client) {
             @Override

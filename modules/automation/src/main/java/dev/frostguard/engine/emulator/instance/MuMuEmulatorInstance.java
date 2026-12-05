@@ -6,6 +6,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Controls MuMu Player emulator instances through the {@code MuMuManager.exe}
@@ -19,6 +20,8 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
     private static final int ADB_BASE_PORT = 16384;
     private static final int ADB_PORT_STRIDE = 32;
     private final MuMuManagerClient manager;
+    // The monitor probes every few seconds; report each distinct probe problem once per instance.
+    private final ConcurrentHashMap<String, String> probeProblems = new ConcurrentHashMap<>();
 
     public MuMuEmulatorInstance(String executablePath) {
         this(executablePath, new MuMuManagerClient(Path.of(executablePath)));
@@ -53,16 +56,29 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
         try {
             MuMuManagerClient.State state = manager.state(identifier);
             if (state == MuMuManagerClient.State.UNKNOWN) {
-                log.warn("MuMu state unknown for instance {}; running is not confirmed", identifier);
+                reportProbeProblem(identifier, "state unknown; running is not confirmed", null);
+            } else if (probeProblems.remove(identifier) != null) {
+                log.info("MuMu state probe for instance {} recovered: {}", identifier, state);
             }
             return state == MuMuManagerClient.State.RUNNING;
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
             log.debug("State probe interrupted for MuMu #{}", identifier);
         } catch (IOException ioe) {
-            log.error("Cannot query MuMu state for instance #{}", identifier, ioe);
+            reportProbeProblem(identifier, "cannot query state: " + ioe.getMessage(), ioe);
         }
         return false;
+    }
+
+    private void reportProbeProblem(String identifier, String problem, IOException cause) {
+        if (problem.equals(probeProblems.put(identifier, problem))) {
+            log.debug("MuMu instance {} {} (repeated)", identifier, problem);
+            return;
+        }
+        log.warn("MuMu instance {} {}; treating it as not running", identifier, problem);
+        if (cause != null) {
+            log.debug("MuMu state probe failure for instance {}", identifier, cause);
+        }
     }
 
     // ── internal helpers ─────────────────────────────────────────────
