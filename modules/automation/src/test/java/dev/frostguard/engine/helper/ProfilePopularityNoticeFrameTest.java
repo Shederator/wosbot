@@ -9,6 +9,8 @@ import java.util.Objects;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.domain.AreaData;
@@ -16,8 +18,9 @@ import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.vision.match.OpenCvPatternLocator;
 
 /**
- * 2026-12-05: a "You're getting popular!" notice slid over Chief Profile after it opened and hid
- * Settings, so the character switch refused. The other player's name and avatar are redacted.
+ * 2026-12-05: a "You're getting popular!" notice opened over Chief Profile and hid Settings, once
+ * before the switch and once at the identity check after it (a group variant). Other players'
+ * names and avatars are redacted.
  */
 class ProfilePopularityNoticeFrameTest {
 
@@ -33,9 +36,12 @@ class ProfilePopularityNoticeFrameTest {
         }
     }
 
-    @Test
-    void recognisesTheNoticeAndItsButtonWhileSettingsIsHidden() throws IOException {
-        byte[] frame = encoded("/profile/popularity-popup-over-profile.png");
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "/profile/popularity-popup-over-profile.png",
+            "/profile/popularity-popup-group-over-profile.png"})
+    void recognisesTheNoticeAndItsButtonWhileSettingsIsHidden(String path) throws IOException {
+        byte[] frame = encoded(path);
 
         assertTrue(found(frame, TemplatesEnum.GAME_PROFILE_POPULARITY_TITLE,
                 CommonGameAreas.PROFILE_POPULARITY_TITLE_AREA));
