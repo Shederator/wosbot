@@ -140,5 +140,9 @@ therefore waits three seconds after the first home match and runs the full
 home-screen wait again, so the normal startup handlers (close cross, Welcome
 back, one bounded Back) deal with late popups before the character check. The
 identity check after a character switch uses the same settled wait, because the
-reload shows the same late offers (live, 2026-12-05).
+reload shows the same late offers (live, 2026-12-05). An offer can still open
+after the settle wait (about ten seconds into a reload), so an unreadable
+identity gets one recovery through the same startup handlers and one more
+read. Only then does it cause the cooldown. A match or a mismatch is never
+retried.
 Evidence: `startup/craftsman-treasure-after-home-20261205.png`.
