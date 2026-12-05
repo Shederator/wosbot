@@ -228,6 +228,7 @@ startup scheduling should go through `ScheduleService.scheduleCustomTask(...)`.
 
 - Preemption: `GlobalMonitorService` registers `PreemptionRule` instances. `TaskQueue` attaches preemption tokens so long-running tasks can be interrupted safely.
 - Injection: idle or sleeping tasks can execute `InjectionRule` work, such as alliance help or furnace upgrade checks.
+- Shared emulator handover: an idle profile hands its emulator slot to an enabled sibling on the same emulator that has overdue work. This applies under every idle behavior, including Keep Running, which has no idle timeout. Before the release, the peer is required to run Initialize. Paused peers, and peers in cooldown or with a deferred Initialize, are skipped.
 - Navigation: `DelayedTask.run()` validates the game process and delegates screen correction to `NavigationHelper` before `execute()`.
 - OCR and image matching: tasks use `BotOcrEngine`, `ResilientOcrExecutor`, and `TemplateSearchHelper`; those wrap `modules/vision`.
 - Logging and metrics: task logs flow through `LoggingService`, profile-aware SLF4J logging, `TaskManagementService`, and `StatisticsService`.

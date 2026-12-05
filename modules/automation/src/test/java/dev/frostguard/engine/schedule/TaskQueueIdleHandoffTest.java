@@ -1,6 +1,7 @@
 package dev.frostguard.engine.schedule;
 
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
+import dev.frostguard.api.configs.IdleBehaviorEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.runtime.WorkspacePaths;
@@ -72,6 +73,64 @@ class TaskQueueIdleHandoffTest {
         queueB.runSchedulerTick();
         assertEquals(List.of(TpDailyTaskEnum.INITIALIZE), queueB.executed,
                 "The peer must run Initialize on the normal scheduler path before gameplay.");
+    }
+
+    @Test
+    void keepRunningIdleProfileYieldsSharedEmulatorToOverduePeer() {
+        // 2026-12-05 live: with Keep Running, an idle profile kept the shared emulator for
+        // 7h46m while the sibling's overdue Gather waited, because no peer check ran.
+        String emulatorNumber = "test-emu-" + UUID.randomUUID();
+        AccountDescriptor profileA = persistedProfile("Profile A " + UUID.randomUUID(), emulatorNumber, true, 100L);
+        AccountDescriptor profileB = persistedProfile("Profile B " + UUID.randomUUID(), emulatorNumber, true, 200L);
+
+        TestableTaskQueue queueA = new TestableTaskQueue(profileA);
+        TestableTaskQueue queueB = new TestableTaskQueue(profileB);
+        queueA.idleBehavior = IdleBehaviorEnum.KEEP_RUNNING;
+        registerQueues(queueA, queueB);
+
+        queueA.enqueue(new TestDelayedTask(profileA, TpDailyTaskEnum.GATHER_RESOURCES, LocalDateTime.now().plusHours(7)));
+        queueA.statusModel.setDelayUntil(LocalDateTime.now().plusHours(7));
+        queueA.statusModel.setOperational(true);
+        queueA.retainLease();
+
+        queueB.enqueue(new TestDelayedTask(profileB, TpDailyTaskEnum.GATHER_RESOURCES, LocalDateTime.now().minusMinutes(20)));
+        queueB.statusModel.setOperational(true);
+
+        queueA.handleIdleTransitions();
+
+        assertEquals(1, queueA.slotReleaseCount, "Keep Running must still hand an idle shared slot to an overdue peer");
+        assertFalse(queueA.suspendCalled, "Keep Running must not suspend the device");
+        assertFalse(queueA.statusModel.isIdleTimeExceeded(), "Keep Running has no idle timeout");
+
+        queueA.handleIdleTransitions();
+        assertEquals(1, queueA.slotReleaseCount, "A released source must not release again before reacquiring");
+
+        queueB.runSchedulerTick();
+        assertEquals(List.of(TpDailyTaskEnum.INITIALIZE), queueB.executed,
+                "The peer must run Initialize before gameplay.");
+    }
+
+    @Test
+    void keepRunningIdleProfileRetainsSharedEmulatorWithoutOverduePeer() {
+        String emulatorNumber = "test-emu-" + UUID.randomUUID();
+        AccountDescriptor profileA = persistedProfile("Profile A " + UUID.randomUUID(), emulatorNumber, true, 100L);
+        AccountDescriptor profileB = persistedProfile("Profile B " + UUID.randomUUID(), emulatorNumber, true, 200L);
+
+        TestableTaskQueue queueA = new TestableTaskQueue(profileA);
+        TestableTaskQueue queueB = new TestableTaskQueue(profileB);
+        queueA.idleBehavior = IdleBehaviorEnum.KEEP_RUNNING;
+        registerQueues(queueA, queueB);
+
+        queueA.enqueue(new TestDelayedTask(profileA, TpDailyTaskEnum.GATHER_RESOURCES, LocalDateTime.now().plusHours(7)));
+        queueA.statusModel.setOperational(true);
+        queueA.retainLease();
+        queueB.enqueue(new TestDelayedTask(profileB, TpDailyTaskEnum.GATHER_RESOURCES, LocalDateTime.now().plusMinutes(30)));
+        queueB.statusModel.setOperational(true);
+
+        queueA.handleIdleTransitions();
+
+        assertEquals(0, queueA.slotReleaseCount);
+        assertFalse(queueA.suspendCalled);
     }
 
     @Test
@@ -364,6 +423,7 @@ class TaskQueueIdleHandoffTest {
         private final List<String> events = new ArrayList<>();
         private final List<TpDailyTaskEnum> executed = new ArrayList<>();
         private Runnable beforeAcquire = () -> {};
+        private IdleBehaviorEnum idleBehavior;
         private boolean failSlotRelease;
         private boolean suspendCalled;
         private int slotReleaseCount;
@@ -399,6 +459,11 @@ class TaskQueueIdleHandoffTest {
             if (freeSlot) {
                 releaseActiveSlotLease();
             }
+        }
+
+        @Override
+        protected IdleBehaviorEnum resolveIdleBehavior() {
+            return idleBehavior != null ? idleBehavior : super.resolveIdleBehavior();
         }
 
         @Override

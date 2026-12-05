@@ -1052,6 +1052,11 @@ public class TaskQueue {
         IdleBehaviorEnum idleBehavior = resolveIdleBehavior();
         if (!idleBehavior.requiresIdleTimeout()) {
             statusModel.setIdleTimeExceeded(false);
+            // Keep Running has no idle timeout, but an idle profile must still not hold a shared
+            // emulator until its own next task while a sibling on it has overdue work.
+            if (runningContext == null && !requiresSlotAcquisition(sessionOrigin) && hasEnabledSiblingOnSameEmulator()) {
+                findBestOverduePeerOnSameEmulator().ifPresent(this::handoverSlotToPeer);
+            }
             return;
         }
         int idleCap = resolvePositiveIdleLimit();
@@ -1209,7 +1214,7 @@ public class TaskQueue {
         return true;
     }
 
-    private IdleBehaviorEnum resolveIdleBehavior() {
+    protected IdleBehaviorEnum resolveIdleBehavior() {
         return IdleBehaviorEnum.fromString(
                 Optional.ofNullable(ConfigService.obtain().loadGlobalSettings())
                         .map(c -> c.getOrDefault(ConfigurationKeyEnum.IDLE_BEHAVIOR_STRING.name(),
