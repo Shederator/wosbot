@@ -29,6 +29,7 @@ import java.io.IOException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 /**
  * Initialize task that starts the bot and prepares the game for automation.
@@ -921,7 +922,7 @@ public class InitializeRoutine extends DelayedTask {
 			throw characterCooldown("Home screen was not stable before the character check");
 		}
 
-		MatchStatus initial = characterSwitchHelper.inspectCurrentCharacter(profile);
+		MatchStatus initial = inspectCharacter();
 		if (initial == MatchStatus.MATCH) {
 			return;
 		}
@@ -933,9 +934,32 @@ public class InitializeRoutine extends DelayedTask {
 		}
 
 		sleepTask(CharacterSwitchHelper.CHARACTER_SWITCH_RELOAD_DELAY_MS);
-		if (!waitForSettledHomeScreen() || characterSwitchHelper.inspectCurrentCharacter(profile) != MatchStatus.MATCH) {
+		if (!waitForSettledHomeScreen() || inspectCharacter() != MatchStatus.MATCH) {
 			throw characterCooldown("Active character identity was not verified after switching");
 		}
+	}
+
+	private MatchStatus inspectCharacter() {
+		return inspectWithOneRecovery(
+				() -> characterSwitchHelper.inspectCurrentCharacter(profile),
+				() -> {
+					logInfo("Chief Profile was not verified; handling startup popups once and re-reading the identity.");
+					return waitForHomeScreen();
+				});
+	}
+
+	/**
+	 * Offers can open several seconds after the home screen, so a fixed settle wait cannot catch
+	 * them all. An unreadable identity gets one recovery through the normal startup handlers
+	 * (verified close cross, Welcome back, one bounded Back) and one more read. A mismatch or a
+	 * match is final, and a failed recovery stays unknown.
+	 */
+	static MatchStatus inspectWithOneRecovery(Supplier<MatchStatus> inspect, BooleanSupplier recoverHome) {
+		MatchStatus status = inspect.get();
+		if (status != MatchStatus.UNKNOWN) {
+			return status;
+		}
+		return recoverHome.getAsBoolean() ? inspect.get() : MatchStatus.UNKNOWN;
 	}
 
 	/**
