@@ -111,6 +111,37 @@ class TaskQueueIdleHandoffTest {
     }
 
     @Test
+    void peerWithOnlyStartupInitializeDueDoesNotTakeTheSharedEmulator() {
+        // 2026-12-05 live: after each restart the idle profile handed over to a peer whose only
+        // due task was its startup Initialize, so the game switched characters for nothing.
+        String emulatorNumber = "test-emu-" + UUID.randomUUID();
+        AccountDescriptor profileA = persistedProfile("Profile A " + UUID.randomUUID(), emulatorNumber, true, 100L);
+        AccountDescriptor profileB = persistedProfile("Profile B " + UUID.randomUUID(), emulatorNumber, true, 200L);
+
+        TestableTaskQueue queueA = new TestableTaskQueue(profileA);
+        TestableTaskQueue queueB = new TestableTaskQueue(profileB);
+        queueA.idleBehavior = IdleBehaviorEnum.KEEP_RUNNING;
+        registerQueues(queueA, queueB);
+
+        queueA.enqueue(new TestDelayedTask(profileA, TpDailyTaskEnum.GATHER_RESOURCES, LocalDateTime.now().plusHours(1)));
+        queueA.statusModel.setOperational(true);
+        queueA.retainLease();
+        queueB.enqueue(new TestDelayedTask(profileB, TpDailyTaskEnum.INITIALIZE, LocalDateTime.now().minusMinutes(3)));
+        queueB.enqueue(new TestDelayedTask(profileB, TpDailyTaskEnum.GATHER_RESOURCES, LocalDateTime.now().plusHours(7)));
+        queueB.statusModel.setOperational(true);
+
+        queueA.handleIdleTransitions();
+
+        assertEquals(0, queueA.slotReleaseCount, "Initialize alone must not take the shared emulator");
+        assertTrue(queueB.peekMostRelevantOverdueRunnableTask().isEmpty());
+
+        queueB.enqueue(new TestDelayedTask(profileB, TpDailyTaskEnum.DAILY_MISSIONS, LocalDateTime.now().minusMinutes(1)));
+        queueA.handleIdleTransitions();
+
+        assertEquals(1, queueA.slotReleaseCount, "Overdue gameplay must still take the shared emulator");
+    }
+
+    @Test
     void keepRunningIdleProfileRetainsSharedEmulatorWithoutOverduePeer() {
         String emulatorNumber = "test-emu-" + UUID.randomUUID();
         AccountDescriptor profileA = persistedProfile("Profile A " + UUID.randomUUID(), emulatorNumber, true, 100L);

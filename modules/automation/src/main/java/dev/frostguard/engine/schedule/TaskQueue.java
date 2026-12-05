@@ -213,10 +213,16 @@ public class TaskQueue {
 
         // Changed by pernerch | Date: 2026-07-02 | Why: expose overdue runnable snapshot so
         // peer queues on the same emulator can be prioritized before idle behavior closes/suspends.
+        /**
+         * Overdue gameplay that justifies taking a shared emulator. Initialize alone does not:
+         * every queue starts with it, and a handover already requires Initialize before gameplay,
+         * so counting it made two idle profiles swap characters after every restart.
+         */
         public synchronized Optional<OverdueRunnableSnapshot> peekMostRelevantOverdueRunnableTask() {
         LocalDateTime now = LocalDateTime.now();
 
         return taskBacklog.stream()
+            .filter(t -> t.getTpTask() != TpDailyTaskEnum.INITIALIZE)
             .filter(t -> t.getDelay(TimeUnit.MILLISECONDS) <= 0)
             .max(Comparator
                 .comparingInt((DelayedTask t) -> rankingStrategy.getPriority(t))
