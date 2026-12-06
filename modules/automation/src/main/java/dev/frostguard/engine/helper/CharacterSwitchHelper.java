@@ -106,6 +106,10 @@ public class CharacterSwitchHelper {
             emu.pressBack(dev);
         } else {
             log.warn("Character verification " + result.status() + ": " + result.detail());
+            if (result.status() == MatchStatus.UNKNOWN) {
+                // Startup recovery only recognises home and known popups; leave Chief Profile first.
+                emu.pressBack(dev);
+            }
         }
         return result.status();
     }
