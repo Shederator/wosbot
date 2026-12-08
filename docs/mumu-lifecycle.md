@@ -57,15 +57,21 @@ thread interrupt flag. Successful logs describe an accepted request, not a
 completed boot or shutdown. Caller-owned startup deadlines and confirmed shutdown
 remain separate concerns; see [issue #403](https://github.com/Shederator/wosbot/issues/403).
 
+The global monitor probes state every few seconds, and a missing instance makes
+`info` exit non-zero. Each distinct probe problem is therefore logged once per
+instance at WARN, repeats stay at DEBUG, and the first successful probe after a
+problem logs the recovery.
+
 ## Evidence and limits
 
 - Automated coverage exercises modern/legacy command selection, structured and
   text state parsing, mismatched targets, missing/malformed/error responses,
   cancellation, timeout termination and failure propagation to backend callers.
-  The full `mvnw.cmd package` reactor passed **1,207 tests** with no failures,
-  errors or skipped tests, including 15 compatibility tests and five real
-  subprocess tests. Verification ran on Temurin 25.0.3; a separate Java 21 run
-  was not performed.
+  On the current head, `mvnw.cmd -pl modules/automation -am test` passed
+  **513 tests** with no failures, errors or skipped tests, including 16
+  compatibility tests and five real subprocess tests. The earlier full
+  `mvnw.cmd package` reactor run passed 1,207 tests. Verification ran on
+  Temurin 25.0.3; a separate Java 21 run was not performed.
 - Live local verification on MuMu **6.8.9.0**, Android **15**, observed accepted
   launch, running state, shutdown, manager process-stopped flags and relaunch
   through the compiled lifecycle implementation. The native bridge was disabled
@@ -79,6 +85,12 @@ remain separate concerns; see [issue #403](https://github.com/Shederator/wosbot/
   cross-version certification. Additional localized/help output formats remain
   unsupported until evidence justifies them.
 - This change neither switches screenshot/input backends nor changes ADB-server
-  ownership. It implements the lifecycle portion of
-  [issue #114](https://github.com/Shederator/wosbot/issues/114); broader output
-  retention and independent host-stop confirmation are not claimed complete.
+  ownership. It implements only the lifecycle portion of
+  [issue #114](https://github.com/Shederator/wosbot/issues/114), which stays
+  open for:
+  - bounded stdout and stderr for diagnostics: `BoundedProcessRunner` merges
+    stderr into stdout and does not cap the size of its temporary spool file,
+    so diagnostics receive one combined stream and a stderr-only failure cannot
+    be told apart;
+  - independent confirmation that the host VM stopped, tracked in
+    [issue #403](https://github.com/Shederator/wosbot/issues/403).
