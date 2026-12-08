@@ -68,13 +68,15 @@ problem logs the recovery.
   text state parsing, mismatched targets, missing/malformed/error responses,
   cancellation, timeout termination and failure propagation to backend callers.
   On the current head, `mvnw.cmd -pl modules/automation -am test` passed
-  **513 tests** with no failures, errors or skipped tests, including 16
+  **514 tests** with no failures, errors or skipped tests, including 17
   compatibility tests and five real subprocess tests. The earlier full
   `mvnw.cmd package` reactor run passed 1,207 tests. Verification ran on
   Temurin 25.0.3; a separate Java 21 run was not performed.
 - Live local verification on MuMu **6.8.9.0**, Android **15**, observed accepted
   launch, running state, shutdown, manager process-stopped flags and relaunch
-  through the compiled lifecycle implementation. The native bridge was disabled
+  through the compiled lifecycle implementation. Between launch and
+  `start_finished` that build reported `starting`, `starting_renderer`,
+  `starting_vm` and `starting_rom`; all are treated as starting. The native bridge was disabled
   in the standalone harness to isolate manager behavior; no game input was sent.
 - The installed manager's legacy `api` namespace remains callable. A rejection of
   `control ... launch_player` does not prove `api ... launch_player` unsupported:

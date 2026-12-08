@@ -82,6 +82,16 @@ class MuMuManagerClientTest {
     }
 
     @Test
+    void treatsEveryObservedModernBootStateAsStarting() throws Exception {
+        // Sequence reported by MuMu 6.8.9.0 / Android 15 between launch and start_finished.
+        for (String bootState : List.of("starting", "starting_renderer", "starting_vm", "starting_rom")) {
+            String output = RUNNING_INFO.replace("start_finished", bootState)
+                    .replace("\"is_android_started\":true", "\"is_android_started\":false");
+            assertEquals(STARTING, new Script(output).client.state("0"), bootState);
+        }
+    }
+
+    @Test
     void parsesModernStoppedStartingRunningAndUnknownStates() throws Exception {
         assertEquals(STOPPED, new Script(STOPPED_INFO).client.state("0"));
         assertEquals(RUNNING, new Script(RUNNING_INFO).client.state("0"));

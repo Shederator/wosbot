@@ -147,7 +147,7 @@ final class MuMuManagerClient {
     private static State namedState(String name) {
         return switch (name) {
             case "start_finished" -> State.RUNNING;
-            case "starting", "starting_rom", "starting_vm", "starting_android" -> State.STARTING;
+            case "starting", "starting_renderer", "starting_vm", "starting_rom", "starting_android" -> State.STARTING;
             case "stopping" -> State.STOPPING;
             case "stopped", "not_started" -> State.STOPPED;
             default -> State.UNKNOWN;
