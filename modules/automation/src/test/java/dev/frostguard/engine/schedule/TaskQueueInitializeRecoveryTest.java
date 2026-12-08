@@ -27,6 +27,7 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TaskQueueInitializeRecoveryTest {
@@ -65,6 +66,12 @@ class TaskQueueInitializeRecoveryTest {
         DailyTask persisted = DailyTaskRepository.getRepository()
                 .findByAccountIdAndTaskType(profile.getId(), TpDailyTaskEnum.INITIALIZE);
         assertCloseTo(retryAt, persisted.getNextRunAt());
+        assertNull(persisted.getPreviousRun(), "a first-run retry must not create a completion");
+        var summary = DailyTaskRepository.getRepository().statusSummary(profile.getId()).stream()
+                .filter(row -> row.getTaskTypeCode() == TpDailyTaskEnum.INITIALIZE.getId())
+                .findFirst().orElseThrow();
+        assertCloseTo(retryAt, summary.getScheduledAt());
+        assertNull(summary.getLastCompletion());
 
         queue.runSchedulerTick();
 
