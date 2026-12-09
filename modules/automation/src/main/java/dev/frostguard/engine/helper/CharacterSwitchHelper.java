@@ -61,7 +61,7 @@ public class CharacterSwitchHelper {
             if (!wantId.strip().equals(liveId.strip())) {
                 return new MatchResult(MatchStatus.MISMATCH, "ID mismatch");
             }
-            if (!blank(wantName) && !blank(liveName) && !nameMatch(liveName, wantName)) {
+            if (!blank(wantName) && !blank(liveName) && !exactName(liveName, wantName)) {
                 return new MatchResult(MatchStatus.MATCH, "Name differs, accepted via immutable ID");
             }
             return new MatchResult(MatchStatus.MATCH, "ID verified OK");
@@ -72,10 +72,14 @@ public class CharacterSwitchHelper {
         if (normalizedName(liveName).isEmpty() || normalizedName(wantName).isEmpty()) {
             return new MatchResult(MatchStatus.UNKNOWN, "Configured name could not be verified (OCR blank or invalid name)");
         }
-        if (!nameMatch(liveName, wantName)) {
-            return new MatchResult(MatchStatus.MISMATCH, "Name mismatch");
+        if (exactName(liveName, wantName)) {
+            return new MatchResult(MatchStatus.MATCH, "Name verified OK");
         }
-        return new MatchResult(MatchStatus.MATCH, "Name verified OK");
+        // A single misread is enough to find a roster row, but it can also be a different character.
+        if (nameMatch(liveName, wantName)) {
+            return new MatchResult(MatchStatus.UNKNOWN, "Name only approximately matches the configured name");
+        }
+        return new MatchResult(MatchStatus.MISMATCH, "Name mismatch");
     }
 
     public boolean verifyCurrentCharacter(AccountDescriptor profile) {
@@ -284,7 +288,16 @@ public class CharacterSwitchHelper {
     }
 
     /**
-     * Compares a full name, tolerating only OCR noise: spacing, a trailing symbol-only token
+     * Final identity check for a name-only profile: the same name after removing the alliance tag,
+     * spacing, letter case and a trailing symbol-only token. No character may differ.
+     */
+    static boolean exactName(String ocrText, String expected) {
+        String actual = comparableName(ocrText);
+        return !actual.isEmpty() && actual.equals(comparableName(expected));
+    }
+
+    /**
+     * Roster candidate search: compares a full name, tolerating only OCR noise: spacing, a trailing symbol-only token
      * such as {@code "Nimbus _"}, and for names of at least {@value #MIN_LENGTH_FOR_MISREAD}
      * characters one misread letter or digit. Insertions and deletions are never tolerated, so
      * {@code Snow} cannot match {@code Snowfall} and {@code Nimbus} cannot match {@code Nimbus2}.

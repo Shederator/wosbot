@@ -301,4 +301,43 @@ class CharacterSwitchMatchPolicyTest {
             assertFalse(res.ok());
         }
     }
+    @Nested
+    @DisplayName("Final identity for a name-only profile")
+    class NameOnlyFinalIdentity {
+
+        @Test
+        void oneCharacterDifferenceIsNotAcceptedAsTheConfiguredCharacter() {
+            MatchResult res = CharacterSwitchHelper.evaluateMatch(null, null, "Dragon1", "Dragon2");
+            assertEquals(MatchStatus.UNKNOWN, res.status(),
+                    "a one-character difference may be another character and must not start gameplay");
+        }
+
+        @Test
+        void singleMisreadInTheFinalReadStaysUnverified() {
+            MatchResult res = CharacterSwitchHelper.evaluateMatch(null, null, "Maple wind", "[QRS]Map1e wind");
+            assertEquals(MatchStatus.UNKNOWN, res.status());
+        }
+
+        @Test
+        void spacingCaseTagAndTrailingSymbolNoiseStillVerify() {
+            assertEquals(MatchStatus.MATCH,
+                    CharacterSwitchHelper.evaluateMatch(null, null, "Nimbus", "[ABC]Nimbus _").status());
+            assertEquals(MatchStatus.MATCH,
+                    CharacterSwitchHelper.evaluateMatch(null, null, "FrostHaven", "[XYZ]Fros tHaven").status());
+            assertEquals(MatchStatus.MATCH,
+                    CharacterSwitchHelper.evaluateMatch(null, null, "example hero", "[TAG]Example  Hero").status());
+        }
+
+        @Test
+        void clearlyDifferentNameIsStillAMismatch() {
+            assertEquals(MatchStatus.MISMATCH,
+                    CharacterSwitchHelper.evaluateMatch(null, null, "Nimbus", "[ABC]Nimbus2").status());
+        }
+
+        @Test
+        void rosterSearchKeepsToleratingASingleMisread() {
+            assertTrue(CharacterSwitchHelper.nameMatch("Dragon2", "Dragon1"),
+                    "roster search only picks a candidate; the switched character is verified afterwards");
+        }
+    }
 }

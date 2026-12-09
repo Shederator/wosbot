@@ -927,7 +927,7 @@ public class InitializeRoutine extends DelayedTask {
 			return;
 		}
 		if (initial == MatchStatus.UNKNOWN) {
-			throw characterCooldown("Active character identity could not be read");
+			throw characterCooldown("Active character identity could not be verified");
 		}
 		if (!characterSwitchHelper.switchToCharacter(profile)) {
 			throw characterCooldown("Configured character could not be selected safely");
