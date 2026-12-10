@@ -888,6 +888,11 @@ public class TaskQueue {
         emitErrorTask(task, "Profile cooldown requested: " + cooldown.getMessage()
                 + "; queue paused until " + retryAt.format(TS_FMT));
         applyProfileCooldown(task, statusModel, retryAt);
+        if (task.getTpTask() == TpDailyTaskEnum.INITIALIZE) {
+            // Gameplay must not run on an unverified character: overdue work waits for Initialize to retry.
+            idleWakeInitializationPending = true;
+            idleWakeInitializationForceNow = false;
+        }
         boolean immediatelyActionRequired = cooldown.getActionRequiredContext().isPresent();
         profileCooldownStatus = (immediatelyActionRequired ? "ACTION REQUIRED - " : "COOLDOWN - ")
                 + cooldown.getMessage() + " - retry " + retryAt.format(TS_FMT);

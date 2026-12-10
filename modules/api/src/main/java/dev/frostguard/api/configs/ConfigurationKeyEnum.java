@@ -108,6 +108,8 @@ public enum ConfigurationKeyEnum {
     /** Legacy arena alliance protection key retained only so existing persisted profiles can still be read. */
     ARENA_TASK_PROTECT_ALLIANCE_BOOL    ("true",    Boolean.class,  ConfigCategory.DAILIES, true),
     ARENA_TASK_REFRESH_WITH_GEMS_BOOL   ("false",   Boolean.class,  ConfigCategory.DAILIES),
+    BAKERY_FARM_COLLECT_BOOL            ("false",   Boolean.class,  ConfigCategory.DAILIES),
+    BAKERY_FARM_COLLECT_FARM_PRESENT_BOOL ("false", Boolean.class,  ConfigCategory.DAILIES),
     DAILY_LABYRINTH_BOOL                ("false",   Boolean.class,  ConfigCategory.DAILIES),
     DAILY_MISSION_AUTO_SCHEDULE_BOOL    ("false",   Boolean.class,  ConfigCategory.DAILIES),
     DAILY_MISSION_BOOL                  ("false",   Boolean.class,  ConfigCategory.DAILIES),
@@ -172,6 +174,7 @@ public enum ConfigurationKeyEnum {
     POLAR_TERROR_MARCH_6_FLAG_STRING            ("No Flag", String.class,        ConfigCategory.EVENTS),
     POLAR_TERROR_MARCHES_INT                    ("1",       Integer.class,       ConfigCategory.EVENTS),
     POLAR_TERROR_MODE_STRING                    (PolarTerrorMode.SPECIAL_REWARDS.getDisplayName(), String.class, ConfigCategory.EVENTS),
+    POLAR_TERROR_EXPERT_BONUS_LAYOUT_STRING     (PolarTerrorExpertBonusState.NOT_DEFINED.getDisplayName(), String.class, ConfigCategory.EVENTS),
     POLAR_TERROR_USE_STAMINA_ITEMS_BOOL         ("false",   Boolean.class,       ConfigCategory.EVENTS),
     POLAR_TERROR_STAMINA_ITEM_RESERVE_INT       ("0",       Integer.class,       ConfigCategory.EVENTS),
     RALLY_ENABLED_BOOL                          ("false",   Boolean.class,       ConfigCategory.EVENTS),

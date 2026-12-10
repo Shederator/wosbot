@@ -28,6 +28,12 @@ public final class CommonOCRSettings {
                     .allowedGlyphs(LATIN_LETTERS)
                     .build();
 
+    public static final OcrSettingsData SURVIVOR_STATUS_BUILDING_NAME_SETTINGS =
+            OcrSettingsData.builder()
+                    .textLayout(TextLayout.SINGLE_LINE)
+                    .allowedGlyphs(LATIN_LETTERS)
+                    .build();
+
     // Result-overlay exit hints can be centered with decorative spacing and are English in this scope.
     public static final OcrSettingsData STARTUP_EXIT_HINT_SETTINGS =
             OcrSettingsData.builder()
@@ -83,6 +89,11 @@ public final class CommonOCRSettings {
     // special rewards heading: "Special Rewards (8 left)" in white on a blue section bar
     public static final OcrSettingsData POLAR_SPECIAL_REWARDS_SETTINGS =
             buildConfig("SpecialRewardsleft0123456789() ", true,
+                    255, 255, 255, TextLayout.SINGLE_LINE);
+
+    // Expert Bonus heading: "Expert Bonus (Remaining Chests: 3)" in white on a blue section bar.
+    public static final OcrSettingsData POLAR_EXPERT_BONUS_SETTINGS =
+            buildConfig("ExpertBonusRemainingChests0123456789(): ", true,
                     255, 255, 255, TextLayout.SINGLE_LINE);
 
     // extraction pattern for pulling first integer from noisy OCR text

@@ -51,6 +51,26 @@ public final class CommonGameAreas {
     public static final AreaData STARTUP_EXIT_HINT_OCR_AREA = region(0, 1160, 719, 1279);
     public static final AreaData STARTUP_EXIT_HINT_TAP_AREA = region(180, 1160, 540, 1279);
 
+    // Survivor Status gives deterministic City camera navigation to these newer buildings.
+    // Both flows use fixed controls measured from the standard 720 x 1280 viewport.
+    public static final AreaData SURVIVOR_STATUS_ENTRY = region(238, 0, 366, 30);
+    public static final AreaData SURVIVOR_STATUS_BAKERY_ENTRY = region(41, 721, 124, 808);
+    public static final AreaData SURVIVOR_STATUS_BAKERY_GO = region(162, 626, 326, 674);
+    public static final AreaData SURVIVOR_STATUS_BAKERY_UNFOCUS = region(166, 669, 618, 860);
+    public static final PointData SURVIVOR_STATUS_BAKERY_RESET_FROM = point(355, 664);
+    public static final PointData SURVIVOR_STATUS_BAKERY_RESET_TO = point(351, 900);
+    public static final PointData SURVIVOR_STATUS_FARM_SCROLL_FROM = point(344, 934);
+    public static final PointData SURVIVOR_STATUS_FARM_SCROLL_TO = point(341, 600);
+    public static final AreaData SURVIVOR_STATUS_FARM_NAME = region(140, 1023, 229, 1061);
+    public static final AreaData SURVIVOR_STATUS_FARM_ENTRY = region(37, 1032, 124, 1118);
+    public static final AreaData SURVIVOR_STATUS_FARM_GO = region(160, 936, 326, 985);
+    public static final AreaData SURVIVOR_STATUS_FARM_UNFOCUS = region(600, 804, 703, 884);
+
+    // These compact zones contain the reward indicator after the City building navigation.
+    public static final AreaData BAKERY_REWARD_ICON_SEARCH = region(319, 470, 391, 532);
+    public static final AreaData FARM_REWARD_ICON_SEARCH = region(272, 474, 351, 548);
+    public static final AreaData BUILDING_DAILY_REWARD_OVERLAY_EXIT = region(110, 1046, 673, 1252);
+
     // The cooldown stays in the top banner while Intel markers remain, then moves to the center
     // after every completed Intel reward has been claimed.
     public static final AreaData INTEL_COOLDOWN_WITH_MARKERS_OCR_AREA = region(378, 103, 508, 146);
@@ -217,8 +237,11 @@ public final class CommonGameAreas {
     // slider bar itself.
     public static final AreaData POLAR_LEVEL_DISPLAY = region(565, 1030, 665, 1078);
     public static final AreaData POLAR_SEARCH_BUTTON = region(301, 1200, 412, 1229);
-    // A newly revealed section heading enters this strip before more reward rows are swiped into view.
-    public static final AreaData POLAR_SPECIAL_REWARDS_HEADER = region(35, 1090, 685, 1185);
+    // Without Expert Bonus, Special Rewards is the first section in the initial Reward Details viewport.
+    public static final AreaData POLAR_SPECIAL_REWARDS_WITHOUT_EXPERT_HEADER = region(35, 510, 685, 565);
+    // When Expert Bonus is active, the Reward Details dialog initially presents both headers here.
+    public static final AreaData POLAR_EXPERT_BONUS_HEADER = region(35, 510, 685, 565);
+    public static final AreaData POLAR_SPECIAL_REWARDS_WITH_EXPERT_HEADER = region(35, 800, 685, 860);
     public static final PointData POLAR_REWARD_DETAILS_CLOSE = point(665, 195);
 
     // ── stamina "Obtain more" dialog ─────────────────────────────────
@@ -235,11 +258,18 @@ public final class CommonGameAreas {
 
     // ── character identity ───────────────────────────────────────────
 
-    public static final AreaData CHARACTER_ID_OCR_AREA   = region(300, 940, 465, 980);
-    public static final AreaData CHARACTER_NAME_OCR_AREA = region(280, 890, 600, 930);
+    // Row 1: Character Name (covers text, padding for descenders, stops before pencil edit icon)
+    public static final AreaData CHARACTER_NAME_OCR_AREA = region(280, 830, 600, 885);
+    // Row 2: Character ID (skips 'ID:' prefix and space, covers 9 digits, stops before copy icon)
+    public static final AreaData CHARACTER_ID_OCR_AREA   = region(315, 895, 465, 935);
 
     public static final AreaData PROFILE_SETTINGS_BUTTON_AREA =
             region(540, 1150, 720, 1250);
+    // "You're getting popular!" like notice that can slide over Chief Profile after it opens.
+    public static final AreaData PROFILE_POPULARITY_TITLE_AREA =
+            region(60, 320, 660, 440);
+    public static final AreaData PROFILE_POPULARITY_BUTTON_AREA =
+            region(180, 770, 540, 880);
     public static final AreaData PROFILE_SETTINGS_SWITCH_CHARACTER_BUTTON_AREA =
             region(30, 280, 340, 380);
     public static final AreaData PROFILE_SETTINGS_SWITCH_CHARACTER_CHARACTER_LIST_AREA =
