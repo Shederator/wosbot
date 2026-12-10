@@ -20,8 +20,6 @@ public final class MacInstallerHandoff implements InstallerHandoff {
     static final String PID_ENV = "FROSTGUARD_UPDATE_PARENT_PID";
     static final String TOKEN_PATH_ENV = "FROSTGUARD_UPDATE_TOKEN_PATH";
     static final String TOKEN_VALUE_ENV = "FROSTGUARD_UPDATE_TOKEN_VALUE";
-    static final String RESTART_LAUNCHER_ENV = "FROSTGUARD_UPDATE_RESTART_LAUNCHER";
-    static final String WORKSPACE_ENV = "FROSTGUARD_WORKSPACE";
 
     private final DetachedProcessStarter processStarter;
 
@@ -78,9 +76,7 @@ public final class MacInstallerHandoff implements InstallerHandoff {
                 INSTALLER_ENV, installer.toAbsolutePath().normalize().toString(),
                 PID_ENV, Long.toString(parentPid),
                 TOKEN_PATH_ENV, tokenPath.toAbsolutePath().normalize().toString(),
-                TOKEN_VALUE_ENV, tokenValue,
-                RESTART_LAUNCHER_ENV, restartLauncher.toAbsolutePath().normalize().toString(),
-                WORKSPACE_ENV, workspaceRoot.toAbsolutePath().normalize().toString());
+                TOKEN_VALUE_ENV, tokenValue);
         try {
             processStarter.start(List.of("/bin/bash", script.toAbsolutePath().toString()), environment);
         } catch (IOException exception) {
@@ -123,8 +119,6 @@ public final class MacInstallerHandoff implements InstallerHandoff {
                 parent_pid="${%s}"
                 token_path="${%s}"
                 token_value="${%s}"
-                restart_launcher="${%s}"
-                workspace="${%s}"
 
                 for _ in $(seq 1 600); do
                   if [[ -f "$token_path" ]] && [[ "$(cat "$token_path")" == "$token_value" ]]; then
@@ -150,13 +144,7 @@ public final class MacInstallerHandoff implements InstallerHandoff {
                 fi
 
                 open "$installer"
-                # Best-effort relaunch after the user finishes the pkg UI.
-                sleep 20
-                if [[ -e "$restart_launcher" ]]; then
-                  open "$restart_launcher" --args --workspace "$(basename "$workspace")" || true
-                fi
-                """.formatted(INSTALLER_ENV, PID_ENV, TOKEN_PATH_ENV, TOKEN_VALUE_ENV,
-                RESTART_LAUNCHER_ENV, WORKSPACE_ENV);
+                """.formatted(INSTALLER_ENV, PID_ENV, TOKEN_PATH_ENV, TOKEN_VALUE_ENV);
     }
 
     @FunctionalInterface

@@ -91,6 +91,14 @@ class UpdateSelectorTest {
         return codec.read(ManifestCodecTest.validManifest().getBytes(StandardCharsets.UTF_8));
     }
 
+    @Test
+    void reportsPendingMacPackageWhenWindowsReleaseIsAvailable() throws Exception {
+        RunningBuild mac = new RunningBuild(SemanticVersion.parse("3.0.0"), SemanticVersion.parse("3.0.0"),
+                RuntimeChannel.STABLE, new UpdatePlatform(UpdatePlatform.OperatingSystem.MACOS,
+                UpdatePlatform.Architecture.ARM64), false, TestManifestKeys.trustedKey(), "");
+        assertThrows(UpdatePendingException.class, () -> selector.select(manifest(), mac));
+    }
+
     private static RunningBuild running(RuntimeChannel channel, String version, boolean pullRequest) {
         return new RunningBuild(SemanticVersion.parse(version), SemanticVersion.parse(version),
                 channel, windowsX64(), pullRequest, TestManifestKeys.trustedKey(), TRUSTED_PUBLISHER);

@@ -15,6 +15,7 @@ import dev.frostguard.update.UpdateCandidate;
 import dev.frostguard.update.UpdateEndpointResolver;
 import dev.frostguard.update.UpdateException;
 import dev.frostguard.update.UpdateManager;
+import dev.frostguard.update.UpdatePendingException;
 import dev.frostguard.update.UpdatePlatform;
 import dev.frostguard.update.WindowsAuthenticodeVerifier;
 import dev.frostguard.update.WindowsInstallerHandoff;
@@ -138,11 +139,15 @@ public final class UpdateLayoutController {
         Alert confirmation = new Alert(Alert.AlertType.CONFIRMATION);
         confirmation.setTitle("Update Frostguard");
         confirmation.setHeaderText("Download Frostguard " + candidate.version() + " and restart?");
+        String installationInstructions = runningBuild.platform().operatingSystem() == UpdatePlatform.OperatingSystem.MACOS
+                ? "Frostguard will verify the release, stop automation, and open the macOS installer. "
+                    + "Complete installation and reopen Frostguard. macOS may require security approval."
+                : "Frostguard will verify the project-signed release, stop automation, close its workspace, "
+                    + "apply the update with a compact Windows progress window, and restart this workspace. "
+                    + "Windows may show an unknown-publisher warning.";
         confirmation.setContentText("Channel: " + candidate.channel().directoryName() + "\n"
                 + "Download: " + formatSize(candidate.artifact().size()) + "\n\n"
-                + "Frostguard will verify the project-signed release, stop automation, close its workspace, "
-                + "apply the update with a compact Windows progress window, and restart this workspace. "
-                + "Windows may show an unknown-publisher warning.");
+                + installationInstructions);
         if (confirmation.showAndWait().filter(ButtonType.OK::equals).isEmpty()) {
             return;
         }
@@ -175,7 +180,9 @@ public final class UpdateLayoutController {
     }
 
     private void beginHandoff(PreparedUpdate prepared) {
-        labelStatus.setText("Update verified. Restarting Frostguard to apply it...");
+        labelStatus.setText(runningBuild.platform().operatingSystem() == UpdatePlatform.OperatingSystem.MACOS
+                ? "Update verified. Closing Frostguard to open the installer..."
+                : "Update verified. Restarting Frostguard to apply it...");
         InstallerHandoff.HandoffSession session = null;
         try {
             session = manager.stageHandoff(prepared, ProcessHandle.current().pid(),
@@ -217,6 +224,12 @@ public final class UpdateLayoutController {
     }
 
     private void showFailure(Exception exception) {
+        if (exception instanceof UpdatePendingException) {
+            candidate = null;
+            setAvailableUpdateVisible(false);
+            setBusy(false, exception.getMessage());
+            return;
+        }
         setBusy(false, exception.getMessage() == null ? "Update operation failed." : exception.getMessage());
         Alert alert = new Alert(Alert.AlertType.ERROR);
         alert.setTitle("Frostguard update failed");
