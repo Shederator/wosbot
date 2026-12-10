@@ -52,14 +52,12 @@ class TaskQueueIdleHandoffTest {
         TestableTaskQueue queueB = new TestableTaskQueue(profileB);
         registerQueues(queueA, queueB);
 
-        // Profile A has a recurring task in the future (backlog not empty)
         queueA.enqueue(new TestDelayedTask(profileA, TpDailyTaskEnum.DAILY_MISSIONS, LocalDateTime.now().plusHours(2)));
         queueA.statusModel.setDelayUntil(LocalDateTime.now().plusHours(2));
         queueA.statusModel.setIdleCeilingMinutes(15);
         queueA.statusModel.setOperational(true);
         queueA.retainLease();
 
-        // Profile B has an overdue runnable task
         queueB.enqueue(new TestDelayedTask(profileB, TpDailyTaskEnum.GATHER_RESOURCES, LocalDateTime.now().minusMinutes(5)));
         queueB.statusModel.setOperational(true);
 
@@ -77,8 +75,8 @@ class TaskQueueIdleHandoffTest {
 
     @Test
     void keepRunningIdleProfileYieldsSharedEmulatorToOverduePeer() {
-        // 2026-12-05 live: with Keep Running, an idle profile kept the shared emulator for
-        // 7h46m while the sibling's overdue Gather waited, because no peer check ran.
+        // Keep Running has no idle timeout, so without a peer check an idle profile would hold
+        // the shared emulator indefinitely while a sibling's overdue Gather waited.
         String emulatorNumber = "test-emu-" + UUID.randomUUID();
         AccountDescriptor profileA = persistedProfile("Profile A " + UUID.randomUUID(), emulatorNumber, true, 100L);
         AccountDescriptor profileB = persistedProfile("Profile B " + UUID.randomUUID(), emulatorNumber, true, 200L);
@@ -112,8 +110,8 @@ class TaskQueueIdleHandoffTest {
 
     @Test
     void peerWithOnlyStartupInitializeDueDoesNotTakeTheSharedEmulator() {
-        // 2026-12-05 live: after each restart the idle profile handed over to a peer whose only
-        // due task was its startup Initialize, so the game switched characters for nothing.
+        // A peer whose only due task is its startup Initialize must not take the emulator:
+        // the game would switch characters for nothing.
         String emulatorNumber = "test-emu-" + UUID.randomUUID();
         AccountDescriptor profileA = persistedProfile("Profile A " + UUID.randomUUID(), emulatorNumber, true, 100L);
         AccountDescriptor profileB = persistedProfile("Profile B " + UUID.randomUUID(), emulatorNumber, true, 200L);
@@ -181,7 +179,6 @@ class TaskQueueIdleHandoffTest {
         queueA.statusModel.setOperational(true);
         queueA.retainLease();
 
-        // Profile B has a task scheduled in the future (not overdue)
         queueB.enqueue(new TestDelayedTask(profileB, TpDailyTaskEnum.GATHER_RESOURCES, LocalDateTime.now().plusMinutes(30)));
         queueB.statusModel.setOperational(true);
 
@@ -248,7 +245,6 @@ class TaskQueueIdleHandoffTest {
         TestableTaskQueue queueB = new TestableTaskQueue(profileB);
         registerQueues(queueA, queueB);
 
-        // Profile A is already in the idle-time-exceeded state, still holding lease
         queueA.enqueue(new TestDelayedTask(profileA, TpDailyTaskEnum.DAILY_MISSIONS, LocalDateTime.now().plusHours(2)));
         queueA.statusModel.setDelayUntil(LocalDateTime.now().plusHours(2));
         queueA.statusModel.setIdleCeilingMinutes(15);
@@ -256,7 +252,6 @@ class TaskQueueIdleHandoffTest {
         queueA.statusModel.setIdleTimeExceeded(true);
         queueA.retainLease();
 
-        // Profile B now has an overdue task
         queueB.enqueue(new TestDelayedTask(profileB, TpDailyTaskEnum.INTEL, LocalDateTime.now().minusMinutes(2)));
         queueB.statusModel.setOperational(true);
 
@@ -285,7 +280,6 @@ class TaskQueueIdleHandoffTest {
         queueB.statusModel.setOperational(true);
         queueC.statusModel.setOperational(true);
 
-        // Both B and C have overdue tasks with default priority
         queueB.enqueue(new TestDelayedTask(profileB, TpDailyTaskEnum.GATHER_RESOURCES, LocalDateTime.now().minusMinutes(5)));
         queueC.enqueue(new TestDelayedTask(profileC, TpDailyTaskEnum.GATHER_RESOURCES, LocalDateTime.now().minusMinutes(5)));
 
