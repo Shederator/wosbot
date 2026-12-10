@@ -56,6 +56,7 @@ public class StorehouseChestRoutine extends DelayedTask {
     private static final AreaData STOREHOUSE_TITLE_AREA = new AreaData(
             new PointData(245, 515), new PointData(505, 575));
     static final AreaData CHEST_REWARD_OVERLAY_CLOSE_AREA = AreaData.of(565, 530, 715, 705);
+    static final AreaData CHEST_REWARD_NEXT_CHEST_AREA = AreaData.of(200, 1040, 520, 1110);
     private static final int STOREHOUSE_SELECTION_SETTLE_MILLIS = 2_200;
     private static final int STOREHOUSE_DESELECTION_SETTLE_MILLIS = 800;
 
@@ -78,6 +79,10 @@ public class StorehouseChestRoutine extends DelayedTask {
     private static final int BUBBLE_SEARCH_ATTEMPTS = 6;
     private static final long BUBBLE_SEARCH_DELAY_MILLIS = 250L;
     private static final int CLAIM_CLOSE_SETTLE_MILLIS = 800;
+    private static final Duration CHEST_REWARD_APPEAR_TIMEOUT = Duration.ofSeconds(3);
+    private static final Duration CHEST_REWARD_CLOSE_TIMEOUT = Duration.ofMillis(1_500);
+    private static final int CHEST_REWARD_MAX_CLOSE_TAPS = 2;
+    private static final int CHEST_REWARD_POLL_INTERVAL_MILLIS = 250;
     private static final int BUBBLE_CONFIRMATION_MARGIN = 24;
     private static final int CLAIM_BUTTON_POLL_INTERVAL_MILLIS = 400;
     private static final int CLAIM_BUTTON_TIMEOUT_MILLIS = 5_000;
@@ -200,8 +205,35 @@ public class StorehouseChestRoutine extends DelayedTask {
         public StorehouseVisitFlow.CollectionState collectChest(StorehouseBubbleDetector.Candidate candidate) {
             logInfo("Chest found. Claiming reward.");
             tapInside(candidate.center(), candidate.center());
-            sleepTask(500);
-            tapInside(CHEST_REWARD_OVERLAY_CLOSE_AREA);
+            StorehouseChestRewardFlow.Outcome overlay = StorehouseChestRewardFlow.dismiss(
+                    new StorehouseChestRewardFlow.Actions() {
+                        @Override
+                        public boolean isOverlayVisible() {
+                            ImageSearchResultData nextChest = locateDialogTemplate(
+                                    TemplatesEnum.STOREHOUSE_CHEST_REWARD_NEXT_CHEST,
+                                    CHEST_REWARD_NEXT_CHEST_AREA,
+                                    REWARD_TITLE_THRESHOLD);
+                            return nextChest != null && nextChest.isFound();
+                        }
+
+                        @Override
+                        public void tapClose() {
+                            tapInside(CHEST_REWARD_OVERLAY_CLOSE_AREA);
+                        }
+
+                        @Override
+                        public void waitForNextPoll() {
+                            sleepTask(CHEST_REWARD_POLL_INTERVAL_MILLIS);
+                        }
+                    },
+                    CHEST_REWARD_APPEAR_TIMEOUT,
+                    CHEST_REWARD_CLOSE_TIMEOUT,
+                    CHEST_REWARD_MAX_CLOSE_TAPS,
+                    System::nanoTime);
+            if (overlay != StorehouseChestRewardFlow.Outcome.CLOSED) {
+                logWarning("Chest reward overlay outcome: " + overlay
+                        + "; collection is confirmed only by the bubble check.");
+            }
             sleepTask(CLAIM_CLOSE_SETTLE_MILLIS);
             return confirmBubbleDisappeared(candidate, StorehouseBubbleDetector.Kind.CHEST);
         }
@@ -315,7 +347,7 @@ public class StorehouseChestRoutine extends DelayedTask {
                 new StorehouseStaminaClaimFlow.Actions() {
                     @Override
                     public boolean isRewardDialogVisible() {
-                        ImageSearchResultData title = locateStaminaDialogTemplate(
+                        ImageSearchResultData title = locateDialogTemplate(
                                 TemplatesEnum.STOREHOUSE_STAMINA_REWARD_TITLE,
                                 STAMINA_REWARD_TITLE_AREA,
                                 REWARD_TITLE_THRESHOLD);
@@ -324,7 +356,7 @@ public class StorehouseChestRoutine extends DelayedTask {
 
                     @Override
                     public ImageSearchResultData findClaimButton() {
-                        return locateStaminaDialogTemplate(
+                        return locateDialogTemplate(
                                 TemplatesEnum.STOREHOUSE_STAMINA_CLAIM_TEXT,
                                 STAMINA_CLAIM_BUTTON_AREA,
                                 CLAIM_BUTTON_THRESHOLD);
@@ -359,7 +391,7 @@ public class StorehouseChestRoutine extends DelayedTask {
         return null;
     }
 
-    private ImageSearchResultData locateStaminaDialogTemplate(
+    private ImageSearchResultData locateDialogTemplate(
             TemplatesEnum template, AreaData area, int threshold) {
         return templateSearchHelper.locatePattern(template, SearchConfig.builder()
                 .withArea(area)
@@ -370,7 +402,7 @@ public class StorehouseChestRoutine extends DelayedTask {
     }
 
     private boolean isStaminaTooltipVisible() {
-        ImageSearchResultData tooltipTitle = locateStaminaDialogTemplate(
+        ImageSearchResultData tooltipTitle = locateDialogTemplate(
                 TemplatesEnum.STOREHOUSE_STAMINA_TOOLTIP_TITLE,
                 STAMINA_TOOLTIP_TITLE_AREA,
                 TOOLTIP_TITLE_THRESHOLD);
