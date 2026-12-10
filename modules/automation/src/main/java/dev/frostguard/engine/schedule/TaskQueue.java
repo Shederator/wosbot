@@ -676,7 +676,7 @@ public class TaskQueue {
         LocalDateTime priorSchedule = task.getScheduled();
         TaskStateData st = recordPreExecution(task);
         long t0 = System.currentTimeMillis();
-        boolean ok;
+        boolean ok = false;
         ExecutionContext ctx = new ExecutionContext(task);
         synchronized (this) {
             runningContext = ctx;
@@ -726,7 +726,7 @@ public class TaskQueue {
             synchronized (this) { if (runningContext != null) runningContext.clear(); runningContext = null; }
             if (!shuttingDown) {
                 handleReschedule(task, priorSchedule);
-                recordPostExecution(task, st);
+                recordPostExecution(task, st, ok);
             }
         }
         return ok;
@@ -805,17 +805,27 @@ public class TaskQueue {
         return s;
     }
 
-    private void recordPostExecution(DelayedTask task, TaskStateData s) {
+    private void recordPostExecution(DelayedTask task, TaskStateData s, boolean succeeded) {
         if (shuttingDown) {
             emitInfo("Skipping state save during shutdown");
             return;
         }
         s.setExecuting(false); s.setScheduled(task.isRecurring());
+        // The live state's "last completion" is really the last attempt: desktop and Telegram show it
+        // as the last execution, so it advances on failure too. Only the persisted completion below
+        // is limited to successful runs.
         s.setLastExecutionTime(LocalDateTime.now()); s.setNextExecutionTime(task.getScheduled());
         Object k = task.getDistinctKey(); if (k != null) s.setCustomTaskName(k.toString());
         TaskManagementService.shared().recordTaskState(profile.getId(), s);
-        if (task.getScheduled() != null) {
+        if (task.getScheduled() == null) {
+            return;
+        }
+        // A failed or preempted run only moves the next attempt; it must not count as today's completion.
+        if (succeeded) {
             ScheduleService.obtain().persistDailyCompletion(
+                    profile, task.getTpTask(), task.getScheduled(), s.getCustomTaskName(), task.getStaminaDeferral());
+        } else {
+            ScheduleService.obtain().persistScheduleAdjustment(
                     profile, task.getTpTask(), task.getScheduled(), s.getCustomTaskName(), task.getStaminaDeferral());
         }
     }
