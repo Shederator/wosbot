@@ -2,7 +2,9 @@ package dev.frostguard.app.panel.emulator;
 
 import java.io.File;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -229,8 +231,8 @@ public class EmuConfigLayoutController {
 		CaptureMethodEnum saved = CaptureMethodEnum.parse(
 				cfg.get(ConfigurationKeyEnum.SCREEN_CAPTURE_METHOD_STRING.name()));
 		comboboxCaptureMethod.setValue(saved);
-		java.util.concurrent.atomic.AtomicReference<CaptureMethodEnum> persisted =
-				new java.util.concurrent.atomic.AtomicReference<>(saved);
+		AtomicReference<CaptureMethodEnum> persisted =
+				new AtomicReference<>(saved);
 		comboboxCaptureMethod.setOnAction(event -> {
 			CaptureMethodEnum selected = comboboxCaptureMethod.getValue();
 			if (selected == null || selected == persisted.get()) {
@@ -251,7 +253,7 @@ public class EmuConfigLayoutController {
 		boolean mumu = emulatorList.stream()
 				.anyMatch(emulator -> emulator.isActive() && emulator.getEmulatorType() == EmulatorType.MUMU);
 		boolean supported = mumu && System.getProperty("os.name", "")
-				.toLowerCase(java.util.Locale.ROOT).startsWith("windows");
+				.toLowerCase(Locale.ROOT).startsWith("windows");
 		comboboxCaptureMethod.setDisable(!supported);
 		checkboxMuMuIpcTouch.setDisable(!supported);
 		labelCaptureMethodHint.setText(supported

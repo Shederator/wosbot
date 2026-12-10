@@ -21,6 +21,9 @@ import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -70,7 +73,7 @@ public class MuMuNemuProcessCapture implements ScreenCapture, NemuTouchInput {
     private volatile long backoffUntilNanos;
     // Per worker session; reset whenever the worker stops.
     private Boolean touchSupported;
-    private volatile java.util.Deque<String> helperStderrTail = new java.util.ArrayDeque<>();
+    private volatile Deque<String> helperStderrTail = new ArrayDeque<>();
 
     public MuMuNemuProcessCapture(Path mumuRoot, String targetInstance) {
         this.mumuRoot = Objects.requireNonNull(mumuRoot, "mumuRoot required");
@@ -332,7 +335,7 @@ public class MuMuNemuProcessCapture implements ScreenCapture, NemuTouchInput {
             javaBin = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         }
 
-        List<String> command = new java.util.ArrayList<>();
+        List<String> command = new ArrayList<>();
         command.add(javaBin);
         command.addAll(HELPER_JVM_OPTIONS);
         command.addAll(List.of("-cp", System.getProperty("java.class.path"),
@@ -445,8 +448,8 @@ public class MuMuNemuProcessCapture implements ScreenCapture, NemuTouchInput {
      * The vendor DLL writes a debug line for every gesture, so helper stderr is logged at debug.
      * The last lines are kept so a startup failure can explain itself.
      */
-    private java.util.Deque<String> drainHelperErrors(Process process) {
-        java.util.Deque<String> tail = new java.util.ArrayDeque<>();
+    private Deque<String> drainHelperErrors(Process process) {
+        Deque<String> tail = new ArrayDeque<>();
         Thread drainer = new Thread(() -> {
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getErrorStream(), StandardCharsets.UTF_8))) {
                 String line;
@@ -471,7 +474,7 @@ public class MuMuNemuProcessCapture implements ScreenCapture, NemuTouchInput {
         return tail;
     }
 
-    private static String describeStderr(java.util.Deque<String> tail) {
+    private static String describeStderr(Deque<String> tail) {
         synchronized (tail) {
             return tail.isEmpty() ? "" : "; helper stderr: " + String.join(" | ", tail);
         }
