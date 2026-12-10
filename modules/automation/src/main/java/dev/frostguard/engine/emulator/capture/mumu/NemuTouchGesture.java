@@ -2,6 +2,8 @@ package dev.frostguard.engine.emulator.capture.mumu;
 
 import com.sun.jna.ptr.IntByReference;
 
+import java.util.concurrent.TimeUnit;
+
 /** Executes one bounded, single-contact gesture inside the native helper. */
 final class NemuTouchGesture {
     static final int MAX_DURATION_MS = 10_000;
@@ -15,10 +17,6 @@ final class NemuTouchGesture {
         this.handle = handle;
         this.width = width;
         this.height = height;
-    }
-
-    int tap(int x, int y) throws InterruptedException {
-        return swipe(x, y, x, y, 40);
     }
 
     int swipe(int x, int y, int endX, int endY, int durationMs) throws InterruptedException {
@@ -43,7 +41,7 @@ final class NemuTouchGesture {
             for (int step = 1; result == 0 && step <= steps; step++) {
                 long due = start + (long) durationMs * 1_000_000 * step / steps;
                 long remaining = due - System.nanoTime();
-                if (remaining > 0) java.util.concurrent.TimeUnit.NANOSECONDS.sleep(remaining);
+                if (remaining > 0) TimeUnit.NANOSECONDS.sleep(remaining);
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedException("Touch cancelled");
                 if (x != endX || y != endY) {
                     result = down(x + (endX - x) * step / steps, y + (endY - y) * step / steps);

@@ -45,11 +45,7 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
     private final Set<String> stoppedInstances = ConcurrentHashMap.newKeySet();
 
     public MuMuEmulatorInstance(String executablePath) {
-        this(executablePath, CaptureMethodEnum.ADB);
-    }
-
-    public MuMuEmulatorInstance(String executablePath, CaptureMethodEnum captureMethod) {
-        this(executablePath, captureMethod, false);
+        this(executablePath, CaptureMethodEnum.ADB, false);
     }
 
     public MuMuEmulatorInstance(String executablePath, CaptureMethodEnum captureMethod, boolean nativeTouchEnabled) {

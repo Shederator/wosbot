@@ -15,18 +15,11 @@ public class AdbScreenCapture implements ScreenCapture {
     public static final String BACKEND_NAME = "adb";
 
     private final Function<String, RawImageData> captureFunction;
-    private final Function<String, Boolean> availabilityCheck;
     private final AtomicLong sequence = new AtomicLong();
     private final AtomicLong sessionGeneration = new AtomicLong(1);
 
     public AdbScreenCapture(Function<String, RawImageData> captureFunction) {
-        this(captureFunction, instance -> true);
-    }
-
-    public AdbScreenCapture(Function<String, RawImageData> captureFunction,
-                            Function<String, Boolean> availabilityCheck) {
         this.captureFunction = Objects.requireNonNull(captureFunction, "captureFunction required");
-        this.availabilityCheck = Objects.requireNonNull(availabilityCheck, "availabilityCheck required");
     }
 
     @Override
@@ -75,10 +68,6 @@ public class AdbScreenCapture implements ScreenCapture {
 
     @Override
     public boolean isAvailable(String instance) {
-        try {
-            return availabilityCheck.apply(instance);
-        } catch (Exception e) {
-            return false;
-        }
+        return true;
     }
 }

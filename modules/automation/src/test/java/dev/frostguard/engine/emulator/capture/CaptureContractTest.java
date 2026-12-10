@@ -12,7 +12,7 @@ class CaptureContractTest {
     @Test
     void validatesCaptureResultConstruction() {
         RawImageData frame = RawImageData.capture(new byte[16], 2, 2, 32);
-        CaptureResult result = new CaptureResult(frame, "mumu_ipc", 1, 1000L, Duration.ofMillis(5));
+        CaptureResult result = new CaptureResult(frame, "mumu_ipc", 1, 1000L, Duration.ofMillis(5), 0L, true);
 
         assertSame(frame, result.image());
         assertEquals("mumu_ipc", result.backend());
@@ -26,10 +26,10 @@ class CaptureContractTest {
         assertEquals(3L, custom.sessionGeneration());
         assertFalse(custom.fresh());
 
-        assertThrows(NullPointerException.class, () -> new CaptureResult(null, "backend", 1, 0, Duration.ZERO));
-        assertThrows(NullPointerException.class, () -> new CaptureResult(frame, null, 1, 0, Duration.ZERO));
-        assertThrows(NullPointerException.class, () -> new CaptureResult(frame, "backend", 1, 0, null));
-        assertThrows(IllegalArgumentException.class, () -> new CaptureResult(frame, "backend", -1, 0, Duration.ZERO));
+        assertThrows(NullPointerException.class, () -> new CaptureResult(null, "backend", 1, 0, Duration.ZERO, 0L, true));
+        assertThrows(NullPointerException.class, () -> new CaptureResult(frame, null, 1, 0, Duration.ZERO, 0L, true));
+        assertThrows(NullPointerException.class, () -> new CaptureResult(frame, "backend", 1, 0, null, 0L, true));
+        assertThrows(IllegalArgumentException.class, () -> new CaptureResult(frame, "backend", -1, 0, Duration.ZERO, 0L, true));
         assertThrows(IllegalArgumentException.class, () -> new CaptureResult(frame, "backend", 1, 0, Duration.ZERO, -1L, true));
     }
 

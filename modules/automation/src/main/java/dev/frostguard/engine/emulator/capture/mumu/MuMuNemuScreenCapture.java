@@ -124,10 +124,6 @@ public class MuMuNemuScreenCapture implements ScreenCapture {
         return primary;
     }
 
-    public long currentSessionGeneration() {
-        return sessionGeneration.get();
-    }
-
     @Override
     public void close() {
         synchronized (lifecycleLock) {

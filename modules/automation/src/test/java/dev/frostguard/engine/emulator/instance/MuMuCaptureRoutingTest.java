@@ -182,7 +182,7 @@ class MuMuCaptureRoutingTest {
     }
 
     private static CaptureResult observation(String backend) {
-        return new CaptureResult(FRAME, backend, 1, System.nanoTime(), Duration.ZERO);
+        return new CaptureResult(FRAME, backend, 1, System.nanoTime(), Duration.ZERO, 0L, true);
     }
 
     private static ScreenCapture successful(String name) {
@@ -199,7 +199,7 @@ class MuMuCaptureRoutingTest {
         Function<String, ScreenCapture> factory = instance -> { throw new AssertionError("Unexpected native setup"); };
 
         TestMuMu() { super("unused-manager"); }
-        TestMuMu(CaptureMethodEnum method) { super("unused-manager", method); }
+        TestMuMu(CaptureMethodEnum method) { super("unused-manager", method, false); }
         TestMuMu(MuMuManagerClient client, CaptureMethodEnum method) { super("unused-manager", client, method, false); }
         @Override protected void initBridge() { }
         @Override protected RawImageData captureAdbScreenshot(String instance) { adbCalls.add(instance); return FRAME; }

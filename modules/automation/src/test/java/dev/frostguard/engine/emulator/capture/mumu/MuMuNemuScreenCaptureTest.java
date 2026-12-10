@@ -89,9 +89,7 @@ class MuMuNemuScreenCaptureTest {
             caller.start();
             try {
                 assertTrue(entered.await(2, TimeUnit.SECONDS));
-                long generation = composite.currentSessionGeneration();
                 composite.close();
-                assertTrue(composite.currentSessionGeneration() > generation);
                 release.countDown();
                 ExecutionException error = assertThrows(ExecutionException.class,
                         () -> request.get(2, TimeUnit.SECONDS));
@@ -169,7 +167,7 @@ class MuMuNemuScreenCaptureTest {
         ScreenCapture primary = new ScreenCapture() {
             @Override public CaptureResult capture(String instance) {
                 primaryCalls.incrementAndGet();
-                return new CaptureResult(primaryImage, "mumu_ipc", 41, 100L, Duration.ofMillis(2));
+                return new CaptureResult(primaryImage, "mumu_ipc", 41, 100L, Duration.ofMillis(2), 0L, true);
             }
             @Override public String backendName() { return "mumu_ipc"; }
             @Override public boolean isAvailable(String instance) { return true; }
@@ -178,7 +176,7 @@ class MuMuNemuScreenCaptureTest {
         ScreenCapture fallback = new ScreenCapture() {
             @Override public CaptureResult capture(String instance) {
                 fallbackCalls.incrementAndGet();
-                return new CaptureResult(fallbackImage, "adb", 1, 100L, Duration.ofMillis(200));
+                return new CaptureResult(fallbackImage, "adb", 1, 100L, Duration.ofMillis(200), 0L, true);
             }
             @Override public String backendName() { return "adb"; }
             @Override public boolean isAvailable(String instance) { return true; }
@@ -205,7 +203,7 @@ class MuMuNemuScreenCaptureTest {
         ScreenCapture primary = new ScreenCapture() {
             @Override public CaptureResult capture(String instance) throws ScreenCaptureException {
                 if (requests.incrementAndGet() == 1) {
-                    return new CaptureResult(primaryImage, "mumu_ipc", 41, 100L, Duration.ofMillis(2));
+                    return new CaptureResult(primaryImage, "mumu_ipc", 41, 100L, Duration.ofMillis(2), 0L, true);
                 }
                 throw new ScreenCaptureException("mumu_ipc", "Synthetic native helper failure");
             }
@@ -215,7 +213,7 @@ class MuMuNemuScreenCaptureTest {
 
         ScreenCapture fallback = new ScreenCapture() {
             @Override public CaptureResult capture(String instance) {
-                return new CaptureResult(fallbackImage, "adb", 1, 100L, Duration.ofMillis(200));
+                return new CaptureResult(fallbackImage, "adb", 1, 100L, Duration.ofMillis(200), 0L, true);
             }
             @Override public String backendName() { return "adb"; }
             @Override public boolean isAvailable(String instance) { return true; }
@@ -255,7 +253,7 @@ class MuMuNemuScreenCaptureTest {
         ScreenCapture fallback = new ScreenCapture() {
             @Override public CaptureResult capture(String instance) {
                 fallbackCalls.incrementAndGet();
-                return new CaptureResult(fallbackImage, "adb", 1, 100L, Duration.ofMillis(200));
+                return new CaptureResult(fallbackImage, "adb", 1, 100L, Duration.ofMillis(200), 0L, true);
             }
             @Override public String backendName() { return "adb"; }
             @Override public boolean isAvailable(String instance) { return true; }

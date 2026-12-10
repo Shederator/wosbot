@@ -13,7 +13,7 @@ class NemuTouchGestureTest {
     @Test
     void preservesFramebufferCoordinatesBecauseNativeSdkAlreadyHandlesRotation() throws Exception {
         FakeNative fake = new FakeNative();
-        assertEquals(0, new NemuTouchGesture(fake.library(), 7, 720, 1280).tap(100, 200));
+        assertEquals(0, new NemuTouchGesture(fake.library(), 7, 720, 1280).swipe(100, 200, 100, 200, 40));
         assertEquals(List.of("down:7:100:200", "up:7"), fake.events);
     }
 
@@ -30,8 +30,8 @@ class NemuTouchGestureTest {
     void avatarAndLastPixelStayInsideTheMeasuredNativeInputAxes() throws Exception {
         FakeNative fake = new FakeNative();
         NemuTouchGesture gesture = new NemuTouchGesture(fake.library(), 7, 720, 1280);
-        assertEquals(0, gesture.tap(50, 53));
-        assertEquals(0, gesture.tap(719, 1279));
+        assertEquals(0, gesture.swipe(50, 53, 50, 53, 40));
+        assertEquals(0, gesture.swipe(719, 1279, 719, 1279, 40));
         assertEquals(List.of("down:7:50:53", "up:7", "down:7:719:1279", "up:7"), fake.events);
     }
 
@@ -39,10 +39,10 @@ class NemuTouchGestureTest {
     void rejectsInvalidCoordinatesAndChangedGeometryBeforeTouching() throws Exception {
         FakeNative fake = new FakeNative();
         NemuTouchGesture gesture = new NemuTouchGesture(fake.library(), 7, 720, 1280);
-        assertThrows(IllegalArgumentException.class, () -> gesture.tap(720, 0));
+        assertThrows(IllegalArgumentException.class, () -> gesture.swipe(720, 0, 720, 0, 40));
         assertThrows(IllegalArgumentException.class, () -> gesture.swipe(0, 0, 10, 10, 0));
         fake.height = 720;
-        assertNotEquals(0, gesture.tap(10, 10));
+        assertNotEquals(0, gesture.swipe(10, 10, 10, 10, 40));
         assertTrue(fake.events.isEmpty());
     }
 
@@ -50,7 +50,7 @@ class NemuTouchGestureTest {
     void failedDownStillAttemptsReleaseAndReportsFailure() throws Exception {
         FakeNative fake = new FakeNative();
         fake.downResult = 4;
-        assertEquals(4, new NemuTouchGesture(fake.library(), 7, 720, 1280).tap(100, 200));
+        assertEquals(4, new NemuTouchGesture(fake.library(), 7, 720, 1280).swipe(100, 200, 100, 200, 40));
         assertEquals("up:7", fake.events.getLast());
     }
 

@@ -37,8 +37,4 @@ public record CaptureResult(
         }
     }
 
-    public CaptureResult(RawImageData image, String backend, long sequence, long timestampNanos, Duration latency) {
-        this(image, backend, sequence, timestampNanos, latency, 0L, true);
-    }
-
 }
