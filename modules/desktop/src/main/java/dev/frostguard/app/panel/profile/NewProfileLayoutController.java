@@ -110,7 +110,9 @@ public class NewProfileLayoutController {
 	 * ──────────────────────────────────────────────── */
 
 	private void applyInputFormatters() {
-		attachIntegerFormatter(textfieldEmulatorNumber);
+		if (!SettingValidators.supportsMacEmulatorIdentifiers()) {
+			attachIntegerFormatter(textfieldEmulatorNumber);
+		}
 		attachIntegerFormatter(textfieldReconnectionTime);
 		attachIntegerFormatter(textfieldCharacterId);
 		textfieldCharacterAllianceCode.setTextFormatter(new TextFormatter<>(TAG_FILTER));
@@ -153,7 +155,7 @@ public class NewProfileLayoutController {
 		boolean nameValid = validateField(
 				textfieldProfileName, SettingValidators.requiredText("Profile name"), profileNamePresenter, presentErrors);
 		boolean emulatorValid = validateField(
-				textfieldEmulatorNumber, SettingValidators.nonNegativeInteger("Emulator number"),
+				textfieldEmulatorNumber, SettingValidators.emulatorIdentifier(SettingValidators.supportsMacEmulatorIdentifiers()),
 				emulatorNumberPresenter, presentErrors);
 		SettingValidator<Long> reconnectValidator = input -> input == null || input.isBlank()
 				? ValidationResult.valid(0L)

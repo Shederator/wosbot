@@ -204,7 +204,7 @@ public class EditProfileController implements Initializable {
         boolean nameValid = validateField(
             txtProfileName, SettingValidators.requiredText("Profile name"), profileNamePresenter, presentErrors);
         boolean emulatorValid = validateField(
-            txtEmulatorNumber, SettingValidators.nonNegativeInteger("Emulator number"),
+            txtEmulatorNumber, SettingValidators.emulatorIdentifier(SettingValidators.supportsMacEmulatorIdentifiers()),
             emulatorNumberPresenter, presentErrors);
         boolean reconnectValid = validateField(
             txtReconnectionTime, SettingValidators.rangedLong("Reconnection time", 0, MAX_RECONNECTION_MINUTES),
@@ -236,7 +236,9 @@ public class EditProfileController implements Initializable {
     }
 
     private void installInputGuards() {
-        txtEmulatorNumber.setTextFormatter(new TextFormatter<>(THREE_DIGIT_NUMBER));
+        if (!SettingValidators.supportsMacEmulatorIdentifiers()) {
+            txtEmulatorNumber.setTextFormatter(new TextFormatter<>(THREE_DIGIT_NUMBER));
+        }
         txtReconnectionTime.setTextFormatter(new TextFormatter<>(DIGITS_ONLY));
         txtCharacterId.setTextFormatter(new TextFormatter<>(DIGITS_ONLY));
         txtCharacterAllianceCode.setTextFormatter(new TextFormatter<>(ALLIANCE_CODE));
