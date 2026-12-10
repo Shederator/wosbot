@@ -7,17 +7,41 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicLong;
 
 import javax.imageio.ImageIO;
 
+import dev.frostguard.api.configs.TemplatesEnum;
+import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.engine.nav.CommonOCRSettings;
+import dev.frostguard.engine.nav.SearchConfigConstants;
+import dev.frostguard.vision.match.OpenCvPatternLocator;
 import dev.frostguard.vision.ocr.OcrEngine;
 import dev.frostguard.vision.ocr.OcrException;
 import org.junit.jupiter.api.Test;
 
 class PolarRewardDetailsFrameTest {
+
+    @Test
+    void findsTheRallyLabelInsideTheVisibleButtonOnTheLevelEightResult() throws Exception {
+        OpenCvPatternLocator.loadNativeLibrary();
+        var ready = rawRgba(loadFrame("/polarterror/level-eight-rally-result.png"));
+        var loading = RawImageData.capture(new byte[720 * 1280 * 4], 720, 1280, 32);
+        var elapsedMs = new AtomicLong();
+        var match = PolarTerrorHuntingRoutine.findRallyButton(
+                () -> OpenCvPatternLocator.locatePattern(
+                        elapsedMs.get() < 1_500 ? loading : ready,
+                        TemplatesEnum.RALLY_BUTTON.getTemplate(), new PointData(0, 0),
+                        new PointData(ready.getWidth(), ready.getHeight()),
+                        SearchConfigConstants.DEFAULT_SINGLE.getThreshold()),
+                elapsedMs::addAndGet);
+        assertTrue(match.isFound(), () -> "Rally match score=" + match.getMatchScore());
+        var point = match.getPoint();
+        assertTrue(point.col() >= 242 && point.col() < 478 && point.row() >= 459 && point.row() < 524,
+                () -> "Rally location=" + point);
+    }
 
     @Test
     void recognizesExpertBonusAndSpecialRewardsInTheMeasuredInitialLayout() throws IOException, OcrException {
