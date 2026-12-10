@@ -24,7 +24,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: macos-${{ github.event_name == 'schedule' && 'nightly' || inputs.channel }}-release
+  group: macos-build-${{ github.event_name == 'schedule' && 'nightly' || inputs.channel }}-release
   cancel-in-progress: false
 
 jobs:
@@ -33,21 +33,27 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: macos-latest
     timeout-minutes: 90
+    outputs:
+      channel: ${{ steps.identity.outputs.channel }}
+      version: ${{ steps.identity.outputs.version }}
+      tag: ${{ steps.identity.outputs.tag }}
+      installer_name: ${{ steps.identity.outputs.installer_name }}
+      manifest_name: ${{ steps.identity.outputs.manifest_name }}
+      commit: ${{ steps.commit.outputs.sha }}
     permissions:
-      contents: write
+      contents: read
     env:
       MAVEN_ARGS: "-B --no-transfer-progress -Dstyle.color=never"
       REQUESTED_CHANNEL: ${{ inputs.channel }}
       REQUESTED_VERSION: ${{ inputs.version }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      FROSTGUARD_UPDATE_SIGNING_PRIVATE_KEY_BASE64: ${{ secrets.FROSTGUARD_UPDATE_SIGNING_PRIVATE_KEY_BASE64 }}
 
     steps:
       - name: Check out main with release assets
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          lfs: true
+          lfs: false
 
       - name: Verify Git LFS assets are real binaries
         run: build-support/verification/check_lfs_assets.sh
@@ -62,109 +68,54 @@ jobs:
       - name: Install Tesseract (packaging natives into the app image)
         run: brew install tesseract leptonica
 
-      - name: Resolve target Windows-published release identity
+      - name: Resolve release identity
         id: identity
         run: |
           set -euo pipefail
-          channel="${REQUESTED_CHANNEL:-}"
+          channel="${REQUESTED_CHANNEL:-nightly}"
           version="${REQUESTED_VERSION:-}"
-          if [[ "${GITHUB_EVENT_NAME}" == "schedule" ]]; then
-            channel="nightly"
-            version=""
+          [[ "$channel" == stable || "$channel" == nightly ]] || exit 1
+          if [[ -z "$version" ]]; then
+            mkdir -p "$RUNNER_TEMP/feed"
+            gh release download nightly --repo "$GITHUB_REPOSITORY" --pattern frostguard-nightly-manifest.json --dir "$RUNNER_TEMP/feed"
+            version="$(python3 -c 'import base64,json,sys; print(json.loads(base64.b64decode(json.load(open(sys.argv[1]))["payload"]))["version"])' "$RUNNER_TEMP/feed/frostguard-nightly-manifest.json")"
           fi
-          if [[ "${channel}" != "stable" && "${channel}" != "nightly" ]]; then
-            echo "Release channel must be stable or nightly" >&2
-            exit 1
-          fi
-
-          manifest_name="frostguard-${channel}-manifest.json"
-          if [[ "${channel}" == "nightly" ]]; then
-            feed_api="repos/${GITHUB_REPOSITORY}/releases/tags/nightly"
-          else
-            feed_api="repos/${GITHUB_REPOSITORY}/releases/latest"
-          fi
-
-          feed_json_path="${RUNNER_TEMP}/feed.json"
-          gh api "${feed_api}" > "${feed_json_path}"
-          manifest_asset_id="$(python3 - "${feed_json_path}" "${manifest_name}" <<'PY'
-import json, sys
-from pathlib import Path
-feed = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-name = sys.argv[2]
-matches = [a for a in feed.get("assets", []) if a.get("name") == name]
-if len(matches) != 1:
-    raise SystemExit(f"Update feed must contain exactly one {name}")
-print(matches[0]["id"])
-PY
-)"
-          signed_envelope="${RUNNER_TEMP}/current-${manifest_name}"
-          gh api "repos/${GITHUB_REPOSITORY}/releases/assets/${manifest_asset_id}" \
-            -H "Accept: application/octet-stream" > "${signed_envelope}"
-
-          payload="${RUNNER_TEMP}/payload-${manifest_name}"
-          python3 - "${signed_envelope}" "${payload}" <<'PY'
-import base64, json, sys
-from pathlib import Path
-envelope = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-Path(sys.argv[2]).write_bytes(base64.b64decode(envelope["payload"]))
-PY
-
-          feed_version="$(python3 - "${payload}" <<'PY'
-import json, sys
-from pathlib import Path
-print(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))["version"])
-PY
-)"
-
-          if [[ -z "${version}" ]]; then
-            version="${feed_version}"
-          elif [[ "${version}" != "${feed_version}" ]]; then
-            echo "Requested version ${version} does not match feed version ${feed_version}" >&2
-            exit 1
-          fi
-
-          tag="v${version}"
-          release_json_path="${RUNNER_TEMP}/release.json"
-          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" > "${release_json_path}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || exit 1
+          tag="v$version"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" >/dev/null
           product_name="Frostguard"
           profile=""
-          asset_prefix="Frostguard"
-          if [[ "${channel}" == "nightly" ]]; then
+          prefix="Frostguard"
+          if [[ "$channel" == nightly ]]; then
             product_name="Frostguard Nightly"
             profile=",windows-nightly"
-            asset_prefix="Frostguard-Nightly"
+            prefix="Frostguard-Nightly"
           fi
-          installer_name="${asset_prefix}-${version}-macos-arm64.pkg"
-
-          already="$(python3 - "${release_json_path}" "${installer_name}" <<'PY'
-import json, sys
-from pathlib import Path
-release = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-name = sys.argv[2]
-print("true" if any(a.get("name") == name for a in release.get("assets", [])) else "false")
-PY
-)"
-          if [[ "${already}" == "true" ]]; then
-            echo "macOS pkg ${installer_name} is already on ${tag}; nothing to do."
-            echo "skip=true" >> "${GITHUB_OUTPUT}"
-            exit 0
-          fi
-
           {
-            echo "skip=false"
-            echo "channel=${channel}"
-            echo "version=${version}"
-            echo "tag=${tag}"
-            echo "product_name=${product_name}"
-            echo "profile=${profile}"
-            echo "installer_name=${installer_name}"
-            echo "manifest_name=${manifest_name}"
-            echo "payload=${payload}"
-            echo "signed_envelope=${signed_envelope}"
-          } >> "${GITHUB_OUTPUT}"
+            echo "channel=$channel"
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "product_name=$product_name"
+            echo "profile=$profile"
+            echo "installer_name=$prefix-$version-macos-arm64.pkg"
+            echo "manifest_name=frostguard-$channel-manifest.json"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check out the release commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.identity.outputs.tag }}
+          fetch-depth: 0
+          lfs: false
+
+      - name: Verify release assets
+        run: build-support/verification/check_lfs_assets.sh
+
+      - name: Record release commit
+        id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Build macOS application image and pkg
-        if: steps.identity.outputs.skip != 'true'
         env:
           CHANNEL: ${{ steps.identity.outputs.channel }}
           VERSION: ${{ steps.identity.outputs.version }}
@@ -183,7 +134,6 @@ PY
             -pl packaging/desktop -am package
 
       - name: Verify and smoke-test macOS application image
-        if: steps.identity.outputs.skip != 'true'
         env:
           CHANNEL: ${{ steps.identity.outputs.channel }}
           PRODUCT_NAME: ${{ steps.identity.outputs.product_name }}
@@ -198,69 +148,94 @@ PY
           chmod +x build-support/verification/smoke_test_app_image.sh
           build-support/verification/smoke_test_app_image.sh "${image}"
 
-      - name: Upload immutable macOS pkg and refresh signed manifest
-        if: steps.identity.outputs.skip != 'true'
-        id: publish
+      - name: Stage package for publishing
         env:
           CHANNEL: ${{ steps.identity.outputs.channel }}
-          VERSION: ${{ steps.identity.outputs.version }}
-          TAG: ${{ steps.identity.outputs.tag }}
           INSTALLER_NAME: ${{ steps.identity.outputs.installer_name }}
-          MANIFEST_NAME: ${{ steps.identity.outputs.manifest_name }}
-          PAYLOAD: ${{ steps.identity.outputs.payload }}
         run: |
           set -euo pipefail
-          if [[ -z "${FROSTGUARD_UPDATE_SIGNING_PRIVATE_KEY_BASE64:-}" ]]; then
-            echo "FROSTGUARD_UPDATE_SIGNING_PRIVATE_KEY_BASE64 is not configured" >&2
-            exit 1
+          mkdir -p "$RUNNER_TEMP/macos-package"
+          packages=(packaging/desktop/target/installers/"$CHANNEL"/*.pkg)
+          [[ ${#packages[@]} == 1 && -f "${packages[0]}" ]]
+          cp "${packages[0]}" "$RUNNER_TEMP/macos-package/$INSTALLER_NAME"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-release-package
+          path: ${{ runner.temp }}/macos-package/*.pkg
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-release-libraries
+          path: packaging/desktop/target/input/lib/*.jar
+          if-no-files-found: error
+
+  publish:
+    needs: release
+    runs-on: macos-latest
+    timeout-minutes: 20
+    concurrency:
+      group: windows-${{ needs.release.outputs.channel }}-release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      FROSTGUARD_UPDATE_SIGNING_PRIVATE_KEY_BASE64: ${{ secrets.FROSTGUARD_UPDATE_SIGNING_PRIVATE_KEY_BASE64 }}
+      CHANNEL: ${{ needs.release.outputs.channel }}
+      VERSION: ${{ needs.release.outputs.version }}
+      TAG: ${{ needs.release.outputs.tag }}
+      INSTALLER_NAME: ${{ needs.release.outputs.installer_name }}
+      MANIFEST_NAME: ${{ needs.release.outputs.manifest_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.commit }}
+          lfs: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21.0.12+8.0"
+          cache: maven
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-release-package
+          path: ${{ runner.temp }}/package
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-release-libraries
+          path: ${{ runner.temp }}/libraries
+      - name: Verify the original manifest and publish the package
+        run: |
+          set -euo pipefail
+          [[ -n "$FROSTGUARD_UPDATE_SIGNING_PRIVATE_KEY_BASE64" ]]
+          release_commit="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha')"
+          [[ "$release_commit" == "$(git rev-parse HEAD)" ]]
+          cp="$RUNNER_TEMP/libraries/*"
+          mkdir -p "$RUNNER_TEMP/original" "$RUNNER_TEMP/existing"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$MANIFEST_NAME" --dir "$RUNNER_TEMP/original"
+          java -cp "$cp" dev.frostguard.update.ProjectManifestSigner verify "$RUNNER_TEMP/original/$MANIFEST_NAME"
+          python3 -c 'import base64,json,sys; e=json.load(open(sys.argv[1])); p=base64.b64decode(e["payload"]); m=json.loads(p); assert m["version"]==sys.argv[3] and m["channel"]==sys.argv[4]; open(sys.argv[2],"wb").write(p)' "$RUNNER_TEMP/original/$MANIFEST_NAME" "$RUNNER_TEMP/payload.json" "$VERSION" "$CHANNEL"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq "$INSTALLER_NAME"; then
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$INSTALLER_NAME" --dir "$RUNNER_TEMP/existing"
+            installer="$RUNNER_TEMP/existing/$INSTALLER_NAME"
+          else
+            installer="$RUNNER_TEMP/package/$INSTALLER_NAME"
+            gh release upload "$TAG" "$installer" --repo "$GITHUB_REPOSITORY"
           fi
-          source_pkg="$(find "packaging/desktop/target/installers/${CHANNEL}" -maxdepth 1 -name '*.pkg' -type f | head -n 1)"
-          if [[ -z "${source_pkg}" ]]; then
-            echo "Expected a macOS pkg under packaging/desktop/target/installers/${CHANNEL}" >&2
-            exit 1
+          python3 -c 'import hashlib,json,pathlib,sys; p=json.load(open(sys.argv[1])); a=p["artifacts"].get("macos-arm64"); f=pathlib.Path(sys.argv[2]); data=f.read_bytes(); assert a is None or (a["fileName"]==f.name and a["size"]==len(data) and a["sha256"]==hashlib.sha256(data).hexdigest()), "Existing macOS package does not match the signed manifest"' "$RUNNER_TEMP/payload.json" "$installer"
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$INSTALLER_NAME"
+          python3 build-support/release/add_update_manifest_artifact.py --payload "$RUNNER_TEMP/payload.json" --platform macos-arm64 --installer "$installer" --installer-url "$url" --output "$RUNNER_TEMP/merged.json"
+          java -cp "$cp" dev.frostguard.update.ProjectManifestSigner sign "$RUNNER_TEMP/merged.json" "$RUNNER_TEMP/$MANIFEST_NAME"
+          java -cp "$cp" dev.frostguard.update.ProjectManifestSigner verify "$RUNNER_TEMP/$MANIFEST_NAME"
+          gh release upload "$TAG" "$RUNNER_TEMP/$MANIFEST_NAME" --repo "$GITHUB_REPOSITORY" --clobber
+          if [[ "$CHANNEL" == nightly ]]; then
+            mkdir -p "$RUNNER_TEMP/rolling"
+            gh release download nightly --repo "$GITHUB_REPOSITORY" --pattern "$MANIFEST_NAME" --dir "$RUNNER_TEMP/rolling"
+            java -cp "$cp" dev.frostguard.update.ProjectManifestSigner verify "$RUNNER_TEMP/rolling/$MANIFEST_NAME"
+            rolling_version="$(python3 -c 'import base64,json,sys; print(json.loads(base64.b64decode(json.load(open(sys.argv[1]))["payload"]))["version"])' "$RUNNER_TEMP/rolling/$MANIFEST_NAME")"
+            if [[ "$rolling_version" == "$VERSION" ]]; then
+              gh release upload nightly "$RUNNER_TEMP/$MANIFEST_NAME" --repo "$GITHUB_REPOSITORY" --clobber
+            fi
           fi
-          installer="${RUNNER_TEMP}/${INSTALLER_NAME}"
-          cp "${source_pkg}" "${installer}"
-
-          gh release upload "${TAG}" "${installer}" --repo "${GITHUB_REPOSITORY}"
-          public_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${INSTALLER_NAME}"
-
-          merged_payload="${RUNNER_TEMP}/merged-${MANIFEST_NAME}"
-          python3 build-support/release/add_update_manifest_artifact.py \
-            --payload "${PAYLOAD}" \
-            --platform macos-arm64 \
-            --installer "${installer}" \
-            --installer-url "${public_url}" \
-            --output "${merged_payload}"
-
-          ./mvnw ${MAVEN_ARGS} -pl modules/update,modules/api -am -DskipTests package
-          signed_manifest="${RUNNER_TEMP}/${MANIFEST_NAME}"
-          java -cp "modules/update/target/classes:modules/api/target/classes" \
-            dev.frostguard.update.ProjectManifestSigner sign "${merged_payload}" "${signed_manifest}"
-          verification_cp="modules/update/target/classes:modules/api/target/classes:packaging/desktop/target/input/lib/*"
-          java -cp "${verification_cp}" \
-            dev.frostguard.update.ProjectManifestSigner verify "${signed_manifest}"
-
-          gh release upload "${TAG}" "${signed_manifest}" --repo "${GITHUB_REPOSITORY}" --clobber
-
-          if [[ "${CHANNEL}" == "nightly" ]]; then
-            gh release upload nightly "${signed_manifest}" --repo "${GITHUB_REPOSITORY}" --clobber
-            immutable_url="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
-            channel_notes="$(cat <<EOF
-          Permanent Frostguard Nightly channel.
-
-          **Current build:** [${VERSION}](${immutable_url})
-
-          Download the Windows x64 MSI or macOS Apple Silicon pkg from that immutable release.
-          This rolling channel contains only the project-signed update manifest used to select
-          and verify the current installer.
-
-          Stable: https://github.com/${GITHUB_REPOSITORY}/releases/latest
-          EOF
-)"
-            gh release edit nightly --repo "${GITHUB_REPOSITORY}" \
-              --title "Frostguard Nightly - Latest" --notes "${channel_notes}" --prerelease
-          fi
-
-          echo "download_url=${public_url}" >> "${GITHUB_OUTPUT}"
-          echo "release_url=https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}" >> "${GITHUB_OUTPUT}"

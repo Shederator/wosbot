@@ -30,8 +30,7 @@ export FROSTGUARD_WORKSPACE="${WORK}/workspace"
 export FROSTGUARD_CHANNEL="${FROSTGUARD_CHANNEL:-stable}"
 mkdir -p "${FROSTGUARD_WORKSPACE}"
 
-# Launch briefly; JavaFX may fail headless in CI, so accept either a short-lived
-# process that wrote workspace metadata or a clean early exit.
+# Launch briefly and fail if the launcher exits with an error.
 "${LAUNCHER}" >"${WORK}/stdout.log" 2>"${WORK}/stderr.log" &
 APP_PID=$!
 sleep 8
@@ -39,12 +38,16 @@ if kill -0 "${APP_PID}" 2>/dev/null; then
   kill "${APP_PID}" 2>/dev/null || true
   wait "${APP_PID}" 2>/dev/null || true
   APP_PID=""
-fi
-
-if [[ -d "${FROSTGUARD_WORKSPACE}" ]]; then
-  echo "macOS app-image smoke check passed (workspace root created under ${FROSTGUARD_WORKSPACE})"
+  echo "macOS app-image launcher remained running during the smoke check"
   exit 0
 fi
+
+if wait "${APP_PID}"; then
+  APP_PID=""
+  echo "macOS app-image launcher exited successfully"
+  exit 0
+fi
+APP_PID=""
 
 echo "Smoke check failed; launcher output:" >&2
 cat "${WORK}/stdout.log" >&2 || true

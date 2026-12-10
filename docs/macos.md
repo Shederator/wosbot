@@ -43,7 +43,14 @@ channel release publishes, the **Release — macOS Stable or Nightly** workflow
 attaches the matching `.pkg` and refreshes the project-signed update manifest
 with a `macos-arm64` artifact. In-app updates on Mac open the downloaded pkg
 (Gatekeeper may still require Open Once; Apple notarization is not in this
-release).
+release). Complete the installer and reopen Frostguard afterwards. If the
+Windows release is available first, the update screen reports that the Mac
+package is pending.
+
+The Mac package is built from the Windows release tag. A failed Mac build does
+not prevent the Windows release. Rerunning the workflow for that version can
+finish an interrupted publication without replacing an existing package. A
+retry for an older Nightly does not move the current Nightly feed backwards.
 
 ## BlueStacks setup
 
