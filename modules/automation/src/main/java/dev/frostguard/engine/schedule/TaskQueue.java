@@ -811,6 +811,9 @@ public class TaskQueue {
             return;
         }
         s.setExecuting(false); s.setScheduled(task.isRecurring());
+        // The live state's "last completion" is really the last attempt: desktop and Telegram show it
+        // as the last execution, so it advances on failure too. Only the persisted completion below
+        // is limited to successful runs.
         s.setLastExecutionTime(LocalDateTime.now()); s.setNextExecutionTime(task.getScheduled());
         Object k = task.getDistinctKey(); if (k != null) s.setCustomTaskName(k.toString());
         TaskManagementService.shared().recordTaskState(profile.getId(), s);
