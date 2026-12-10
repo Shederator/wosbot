@@ -424,6 +424,11 @@ class TaskQueueIdleHandoffTest {
         fixture.peer().runSchedulerTick();
         assertEquals(1, fixture.owner().slotReleaseCount);
 
+        fixture.owner().runSchedulerTick();
+        assertTrue(fixture.owner().executed.isEmpty(), "A still-idle source must not run anything");
+        assertFalse(fixture.owner().events.contains("acquire"),
+                "A still-idle source must not contend for the slot it just yielded");
+
         fixture.owner().enqueue(fixture.owner().task(TpDailyTaskEnum.GATHER_RESOURCES, LocalDateTime.now().minusSeconds(1)));
         fixture.owner().runSchedulerTick();
 

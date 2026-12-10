@@ -465,6 +465,12 @@ public class TaskQueue {
         }
 
         if (requiresSlotAcquisition(sessionOrigin)) {
+            if (slotYieldedToPeer && !isNextTaskApproaching()) {
+                // Nothing needs the emulator yet, so contending for it would only force a
+                // pointless character switch back and forth with the peer.
+                finishIdleSchedulerTick();
+                return;
+            }
             emitInfo("No active device lease - re-acquiring slot");
             acquireSlot();
             if (requiresSlotAcquisition(sessionOrigin)) {
@@ -518,18 +524,20 @@ public class TaskQueue {
             return true;
         }
 
-        LocalDateTime nextRun = Optional.ofNullable(taskBacklog.peek())
-                .map(DelayedTask::getScheduled)
-                .orElse(statusModel.getDelayUntil());
-        boolean taskApproaching = nextRun != null
-                && !LocalDateTime.now().plusMinutes(1).isBefore(nextRun);
-        if (!taskApproaching) {
+        if (!isNextTaskApproaching()) {
             return !requiresSlotAcquisition(sessionOrigin);
         }
 
         idleWakeInitializationPending = true;
         idleWakeInitializationForceNow = true;
         return runIdleWakeInitialization();
+    }
+
+    private boolean isNextTaskApproaching() {
+        LocalDateTime nextRun = Optional.ofNullable(taskBacklog.peek())
+                .map(DelayedTask::getScheduled)
+                .orElse(statusModel.getDelayUntil());
+        return nextRun != null && !LocalDateTime.now().plusMinutes(1).isBefore(nextRun);
     }
 
     private boolean runIdleWakeInitialization() {
