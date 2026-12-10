@@ -14,6 +14,8 @@ import dev.frostguard.engine.nav.SidebarSection;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.vision.convert.GameTimeUtils;
+import dev.frostguard.vision.ocr.OcrException;
+import java.io.IOException;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -31,6 +33,7 @@ import static dev.frostguard.api.configs.TemplatesEnum.BUILDING_BUTTON_SPEED;
 import static dev.frostguard.api.configs.TemplatesEnum.BUILDING_BUTTON_TRAIN;
 import static dev.frostguard.api.configs.TemplatesEnum.BUILDING_BUTTON_UPGRADE;
 import static dev.frostguard.api.configs.TemplatesEnum.BUILDING_SURVIVOR_BUTTON_UPGRADE;
+import static dev.frostguard.api.configs.TemplatesEnum.GAME_HOME_SHORTCUTS_GO;
 import static dev.frostguard.api.configs.TemplatesEnum.GAME_HOME_SHORTCUTS_HELP_REQUEST4;
 import static dev.frostguard.api.configs.TemplatesEnum.GAME_HOME_SHORTCUTS_OBTAIN;
 import static dev.frostguard.api.configs.TemplatesEnum.GAME_HOME_SHORTCUTS_UPGRADE_TEXT;
@@ -48,6 +51,11 @@ private static final AreaData BUILDING_ACTION_BUTTON_AREA_VALUE = new AreaData(n
 
 private static final AreaData BUILDING_CONFIRM_UPGRADE_SEARCH_AREA_VALUE =
         new AreaData(new PointData(350, 900), new PointData(700, 1255));
+
+static final AreaData BUILDING_REQUIREMENT_GO_AREA_VALUE =
+        new AreaData(new PointData(480, 250), new PointData(700, 1000));
+
+static final int REQUIREMENT_GO_THRESHOLD = 85;
 
 static final AreaData BUILDING_NAME_AREA_VALUE = new AreaData(new PointData(260, 510), new PointData(510, 575));
 
@@ -423,7 +431,7 @@ private String readTrainingClock() {
 
 private ProductionBlocker handleProductionBlocker(int constructionQueue) {
         checkPreemption();
-        RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+        RawImageData frame = captureFrame();
         ImageSearchResultData train = emuManager.locatePattern(EMULATOR_NUMBER, frame,
                 BUILDING_BUTTON_TRAIN, SearchConfigConstants.DEFAULT_SINGLE.getThreshold());
         ImageSearchResultData research = train.isFound() ? null : emuManager.locatePattern(EMULATOR_NUMBER, frame,
@@ -732,7 +740,7 @@ private FailureReason confirmDetectedBuildingUpgrade() {
                     @Override
                     public boolean isConfirmationPending() {
                         checkPreemption();
-                        RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+                        RawImageData frame = captureFrame();
                         ImageSearchResultData action = locateOnFrame(frame, GAME_HOME_SHORTCUTS_UPGRADE_TEXT,
                                 BUILDING_CONFIRM_UPGRADE_SEARCH_AREA_VALUE, UPGRADE_CONFIRMATION_THRESHOLD);
                         ImageSearchResultData home = emuManager.locatePattern(EMULATOR_NUMBER, frame,
@@ -740,21 +748,35 @@ private FailureReason confirmDetectedBuildingUpgrade() {
                         diagnostics.decision(frame, "confirmation=" + action + "; home=" + home);
                         return action.isFound() || !home.isFound();
                     }
+
+                    @Override
+                    public boolean isPrerequisiteBlocked() {
+                        checkPreemption();
+                        RawImageData frame = captureFrame();
+                        ImageSearchResultData go = locateOnFrame(frame, GAME_HOME_SHORTCUTS_GO,
+                                BUILDING_REQUIREMENT_GO_AREA_VALUE, REQUIREMENT_GO_THRESHOLD);
+                        ImageSearchResultData upgrade = locateOnFrame(frame, GAME_HOME_SHORTCUTS_UPGRADE_TEXT,
+                                BUILDING_CONFIRM_UPGRADE_SEARCH_AREA_VALUE, UPGRADE_CONFIRMATION_THRESHOLD);
+                        diagnostics.decision(frame, "prerequisite go=" + go + "; upgrade=" + upgrade);
+                        return BuildingUpgradeConfirmationFlow.isPrerequisiteBlocked(go.isFound(), upgrade.getMatchScore());
+                    }
                 }, BUILDING_CONTROL_CHECKS);
         if (outcome == BuildingUpgradeConfirmationFlow.Outcome.CONFIRMED) {
             logInfo(routineLogUpgradeBuildingsLine("Building upgrade confirmed; Home anchor returned"));
             return null;
         }
-        return outcome == BuildingUpgradeConfirmationFlow.Outcome.BUTTON_NOT_FOUND
-                ? FailureReason.CONFIRMATION_NOT_FOUND
-                : FailureReason.HOME_TRANSITION_NOT_CONFIRMED;
+        return switch (outcome) {
+            case BUTTON_NOT_FOUND -> FailureReason.CONFIRMATION_NOT_FOUND;
+            case PREREQUISITE_BLOCKED -> FailureReason.PREREQUISITE_BLOCKED;
+            default -> FailureReason.HOME_TRANSITION_NOT_CONFIRMED;
+        };
     }
 
 private ImageSearchResultData locateConfirmationWithEvidence() {
         ImageSearchResultData result = ImageSearchResultData.miss();
         for (int attempt = 0; attempt < BUILDING_CONTROL_CHECKS; attempt++) {
             checkPreemption();
-            RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+            RawImageData frame = captureFrame();
             result = locateOnFrame(frame, GAME_HOME_SHORTCUTS_UPGRADE_TEXT,
                     BUILDING_CONFIRM_UPGRADE_SEARCH_AREA_VALUE, UPGRADE_CONFIRMATION_THRESHOLD);
             diagnostics.decision(frame, "confirmation threshold=" + UPGRADE_CONFIRMATION_THRESHOLD + " " + result);
@@ -768,7 +790,7 @@ private FailureReason confirmNewBuilding() {
         tapInside(new PointData(489, 1034), new PointData(500, 1050));
         sleepTask(500);
         checkPreemption();
-        RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+        RawImageData frame = captureFrame();
         ImageSearchResultData home = emuManager.locatePattern(EMULATOR_NUMBER, frame,
                 GAME_HOME_FURNACE, SearchConfigConstants.DEFAULT_SINGLE.getThreshold());
         diagnostics.decision(frame, "new-building home=" + home);
@@ -777,7 +799,7 @@ private FailureReason confirmNewBuilding() {
 
 private boolean isBuildButtonVisible() {
         try {
-            emuManager.captureScreen(EMULATOR_NUMBER);
+            captureFrame();
             String buttonText = emuManager.readText(
                     EMULATOR_NUMBER,
                     BUILDING_ACTION_BUTTON_AREA_VALUE.topLeft(),
@@ -840,12 +862,7 @@ private UpgradeBuildingsRoutine.QueueSnapshot inspectQueueState(AreaData queueAr
             };
 
             for (OcrSettingsData ocrPreset : settingsToTry) {
-                String ocrText = emuManager.readText(
-                        EMULATOR_NUMBER,
-                        queueArea.topLeft(),
-                        queueArea.bottomRight(),
-                        ocrPreset,
-                        true).trim();
+                String ocrText = readQueueText(queueArea, ocrPreset).trim();
 
                 logDebug(routineLogUpgradeBuildingsLine("OCR result with ocrPreset " + ocrPreset.getClass().getSimpleName() + ": '" + ocrText + "'"));
 
@@ -893,7 +910,7 @@ private List<UpgradeBuildingsRoutine.QueueReadout> inspectAllQueues() {
         try {
 
 
-            emuManager.captureScreen(EMULATOR_NUMBER);
+            captureFrame();
 
             int queueIndex = 1;
             for (AreaData queueArea : queues) {
@@ -923,7 +940,7 @@ private List<UpgradeBuildingsRoutine.QueueReadout> inspectAllQueues() {
                         + " queue(s) with UNKNOWN status. Retrying with a new screenshot."));
 
 
-                emuManager.captureScreen(EMULATOR_NUMBER);
+                captureFrame();
 
 
                 List<UpgradeBuildingsRoutine.QueueReadout> updatedResults = new ArrayList<>();
@@ -993,7 +1010,8 @@ private QueueHandlingResult handleQueue(QueueReadout queueResult) {
                 if (result.failure() == null) {
                     logInfo(routineLogUpgradeBuildingsLine("Recommended building handled; queue="
                             + queueResult.queueNumber() + "; attempt=" + number
-                            + "; outcome=" + (result.result().blocker() == null ? "construction-attempted" : "production-blocked")));
+                            + "; outcome=" + (result.result().blocker() != null ? "production-blocked"
+                                    : result.result().constructionAttempted() ? "construction-attempted" : "prerequisite-blocked")));
                 }
                 return result;
             }
@@ -1021,7 +1039,7 @@ private Attempt<QueueHandlingResult> handleQueueAttempt(QueueReadout queueResult
         // Poll without tapping: claiming completed production may leave no building selected.
         for (int poll = 0; poll < BUILDING_CONTROL_CHECKS; poll++) {
             checkPreemption();
-            RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+            RawImageData frame = captureFrame();
             FurnacePanelDetector.Evidence furnace = FurnacePanelDetector.inspect(
                     (template, area, threshold) -> locateOnFrame(frame, template, area, threshold));
             diagnostics.decision(frame, furnace.toString());
@@ -1064,11 +1082,24 @@ private Attempt<QueueHandlingResult> handleQueueAttempt(QueueReadout queueResult
     }
 
 private Attempt<QueueHandlingResult> buildingAttempt(FailureReason failure) {
+        if (failure == FailureReason.PREREQUISITE_BLOCKED) {
+            logInfo(routineLogUpgradeBuildingsLine("Recommended building has an unmet requirement (Go in Requires, Upgrade greyed);"
+                    + " leaving the queue idle until a busy queue finishes"));
+            return Attempt.completed(new QueueHandlingResult(false, null));
+        }
         return failure == null ? Attempt.completed(new QueueHandlingResult(true, null))
                 : Attempt.unresolved(failure);
     }
 
-private ImageSearchResultData locateOnFrame(RawImageData frame, TemplatesEnum template, AreaData area, int threshold) {
+    RawImageData captureFrame() {
+        return emuManager.captureScreen(EMULATOR_NUMBER);
+    }
+
+    String readQueueText(AreaData area, OcrSettingsData preset) throws IOException, OcrException {
+        return emuManager.readText(EMULATOR_NUMBER, area.topLeft(), area.bottomRight(), preset, true);
+    }
+
+    ImageSearchResultData locateOnFrame(RawImageData frame, TemplatesEnum template, AreaData area, int threshold) {
         return emuManager.locatePattern(EMULATOR_NUMBER, frame, template,
                 area.topLeft(), area.bottomRight(), threshold);
     }
@@ -1084,7 +1115,7 @@ private void recoverLocation(LaunchPoint target) {
 private void retainDiagnostic(String type, boolean retryable) {
         checkPreemption();
         String snapshot = diagnostics.retain(DiagnosticSnapshotStore::forCurrentWorkspace,
-                () -> emuManager.captureScreen(EMULATOR_NUMBER), type);
+                this::captureFrame, type);
         String message = routineLogUpgradeBuildingsLine("City Upgrade diagnostic; reason=" + type
                 + "; " + diagnostics.context() + "; " + snapshot);
         if (retryable) {
