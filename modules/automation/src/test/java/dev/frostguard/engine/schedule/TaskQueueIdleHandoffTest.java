@@ -413,6 +413,27 @@ class TaskQueueIdleHandoffTest {
         assertEquals(List.of(TpDailyTaskEnum.INITIALIZE), fixture.peer().executed);
     }
 
+    @Test
+    void yieldingProfileRunsInitializeBeforeGameplayWhenItRegainsTheEmulator() {
+        // The emulator shows the peer's character after a handover, so a bare return to the
+        // yielding profile's own gameplay would operate the wrong account.
+        HandoffFixture fixture = overdueHandoff();
+        fixture.owner().idleBehavior = IdleBehaviorEnum.KEEP_RUNNING;
+        fixture.owner().handleIdleTransitions();
+        fixture.peer().runSchedulerTick();
+        fixture.peer().runSchedulerTick();
+        assertEquals(1, fixture.owner().slotReleaseCount);
+
+        fixture.owner().enqueue(fixture.owner().task(TpDailyTaskEnum.GATHER_RESOURCES, LocalDateTime.now().minusSeconds(1)));
+        fixture.owner().runSchedulerTick();
+
+        assertEquals(List.of(TpDailyTaskEnum.INITIALIZE), fixture.owner().executed,
+                "The yielding profile must run Initialize before any gameplay after regaining the slot.");
+        fixture.owner().runSchedulerTick();
+        assertEquals(List.of(TpDailyTaskEnum.INITIALIZE, TpDailyTaskEnum.GATHER_RESOURCES),
+                fixture.owner().executed);
+    }
+
     private HandoffFixture overdueHandoff() {
         String emulator = "test-emu-" + UUID.randomUUID();
         var ownerProfile = persistedProfile("Owner " + UUID.randomUUID(), emulator, true, 100L);

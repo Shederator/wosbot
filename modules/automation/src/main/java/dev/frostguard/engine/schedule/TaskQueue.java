@@ -83,6 +83,8 @@ public class TaskQueue {
     // Changed by pernerch | Date: 2026-07-04 | Why: ensure first startup cycle runs Initialize regardless of idle heuristics.
     private volatile boolean    forceInitialInitialize = true;
     private volatile boolean    idleWakeInitializationPending = false;
+    // The emulator now shows the peer's character, so this queue must run Initialize on reacquire.
+    private volatile boolean    slotYieldedToPeer = false;
     private volatile boolean    idleWakeInitializationForceNow = false;
     private volatile boolean    shuttingDown = false;
     private volatile boolean    stoppedCleanly = false;
@@ -211,14 +213,12 @@ public class TaskQueue {
         return true;
     }
 
-        // Changed by pernerch | Date: 2026-07-02 | Why: expose overdue runnable snapshot so
-        // peer queues on the same emulator can be prioritized before idle behavior closes/suspends.
-        /**
-         * Overdue gameplay that justifies taking a shared emulator. Initialize alone does not:
-         * every queue starts with it, and a handover already requires Initialize before gameplay,
-         * so counting it made two idle profiles swap characters after every restart.
-         */
-        public synchronized Optional<OverdueRunnableSnapshot> peekMostRelevantOverdueRunnableTask() {
+    /**
+     * Overdue gameplay that justifies taking a shared emulator. Initialize alone does not:
+     * every queue starts with it, and a handover already requires Initialize before gameplay,
+     * so counting it made two idle profiles swap characters after every restart.
+     */
+    public synchronized Optional<OverdueRunnableSnapshot> peekMostRelevantOverdueRunnableTask() {
         LocalDateTime now = LocalDateTime.now();
 
         return taskBacklog.stream()
@@ -333,6 +333,7 @@ public class TaskQueue {
         profileCooldownStatus = null;
         idleWakeInitializationPending = false;
         idleWakeInitializationForceNow = false;
+        slotYieldedToPeer = false;
         statusModel.setRunning(true);
         executor.start(this::mainLoop, "TaskQueue-" + profile.getName());
     }
@@ -470,6 +471,11 @@ public class TaskQueue {
                 finishIdleSchedulerTick();
                 return;
             }
+            if (slotYieldedToPeer) {
+                emitInfo("Slot returned after peer handover - Initialize required before gameplay");
+                idleWakeInitializationPending = true;
+                idleWakeInitializationForceNow = true;
+            }
         } else if (statusModel.isReadyToReconnect()
                 && !deviceBridge.isRunning(profile.getEmulatorNumber())) {
             emitInfo("Device offline - re-acquiring slot");
@@ -557,6 +563,7 @@ public class TaskQueue {
         statusModel.getLoopState().setExecutedTask(initialized);
         if (initialized) {
             idleWakeInitializationPending = false;
+            slotYieldedToPeer = false;
             idleWakeInitializationForceNow = false;
             statusModel.setIdleTimeExceeded(false);
         } else if (!statusModel.isPaused()) {
@@ -1159,6 +1166,7 @@ public class TaskQueue {
             emitWarn("Could not release the slot for peer handover: " + exception.getMessage());
             return false;
         }
+        slotYieldedToPeer = true;
 
         OverdueRunnableSnapshot overdue = candidate.overdue();
         emitInfo(String.format(
