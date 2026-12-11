@@ -29,6 +29,7 @@ import java.io.IOException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -207,26 +208,82 @@ public class InitializeRoutine extends DelayedTask {
 						logInfo("Waiting 10 seconds before checking again.");
 						sleepTask(10000); // Wait for emulator to start
 					},
-					this::checkPreemption);
+					this::checkPreemption,
+					StartupRecoveryPolicy.MAX_EMULATOR_BOOT_ATTEMPTS,
+					rejected -> logWarning("Emulator launch was rejected; counting it as a failed boot attempt: "
+							+ rejected.getMessage()),
+					this::deferEmulatorBootTimeout);
 			isStarted = true;
 			lastVerifiedStartupState = "emulator running";
 			logInfo("Emulator is running.");
 		}
 	}
 
+	private void deferEmulatorBootTimeout() {
+		String reason = "Emulator failed to start after bounded launch attempts";
+		StartupBlockerSnapshots.Retention snapshot = retainTerminalSnapshot(
+				StartupBlockerSnapshots.TYPE_EMULATOR_LAUNCH_TIMEOUT);
+		LocalDateTime retryAt = LocalDateTime.now().plus(StartupRecoveryPolicy.EMULATOR_BOOT_FAILURE_COOLDOWN);
+		logError("Initialization blocked for profile=" + profile.getName()
+				+ ", expected=emulator-running, observed=emulator-not-running"
+				+ ", lastAction=launched emulator " + EMULATOR_NUMBER
+				+ ", attempts=" + StartupRecoveryPolicy.MAX_EMULATOR_BOOT_ATTEMPTS
+				+ ", fallback=stop-game-and-release-slot, retryAt=" + retryAt
+				+ ", reason=" + reason
+				+ ", snapshot=" + snapshot.logToken()
+				+ ", snapshotBasis=" + snapshot.basis() + ".");
+		throw new ProfileCooldownException(reason, retryAt, new ActionRequiredContext(
+				"startup.emulator-launch-timeout",
+				"Emulator failed to start",
+				"emulator running",
+				"emulator remained stopped after " + StartupRecoveryPolicy.MAX_EMULATOR_BOOT_ATTEMPTS + " launch attempts",
+				"Launched emulator and polled running state",
+				"Check emulator configuration, available disk space, and VM health"))
+				.withEvidencePath(snapshot.saved() ? snapshot.relativePath() : "");
+	}
+
 	static void awaitEmulatorRunning(BooleanSupplier isRunning, Runnable launch,
 			Runnable retryDelay, Runnable checkPreemption) {
-		while (true) {
+		awaitEmulatorRunning(isRunning, launch, retryDelay, checkPreemption,
+				StartupRecoveryPolicy.MAX_EMULATOR_BOOT_ATTEMPTS,
+				rejected -> { },
+				() -> {
+					throw new ProfileCooldownException(
+							"Emulator failed to start after bounded launch attempts",
+							LocalDateTime.now().plus(StartupRecoveryPolicy.EMULATOR_BOOT_FAILURE_COOLDOWN));
+				});
+	}
+
+	/**
+	 * A launch the backend rejects outright (for example a MuMu index that does not exist)
+	 * counts as a failed attempt, so it reaches the same bounded cooldown and slot release
+	 * instead of escaping as an unexpected error that keeps the slot and retries forever.
+	 */
+	static void awaitEmulatorRunning(BooleanSupplier isRunning, Runnable launch,
+			Runnable retryDelay, Runnable checkPreemption, int maxAttempts,
+			Consumer<IllegalStateException> onLaunchRejected, Runnable onExhausted) {
+		for (int attempt = 1; attempt <= maxAttempts; attempt++) {
 			checkPreemption.run();
 			boolean running = isRunning.getAsBoolean();
 			checkPreemption.run();
 			if (running) {
 				return;
 			}
-			launch.run();
+			try {
+				launch.run();
+			} catch (IllegalStateException rejected) {
+				onLaunchRejected.accept(rejected);
+			}
 			checkPreemption.run();
 			retryDelay.run();
 		}
+		checkPreemption.run();
+		boolean running = isRunning.getAsBoolean();
+		checkPreemption.run();
+		if (running) {
+			return;
+		}
+		onExhausted.run();
 	}
 
 	/**
