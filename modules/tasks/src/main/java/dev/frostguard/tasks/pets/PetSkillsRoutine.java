@@ -84,18 +84,15 @@ public class PetSkillsRoutine extends DelayedTask {
     private static final PointData TREASURE_SKILL_BOTTOM_RIGHT = new PointData(320, 490);
 
     // ========== Skill Details UI (overlay on pets menu) ==========
-    private static final AreaData TREASURE_COOLDOWN_OCR_AREA = new AreaData(
-            new PointData(231, 428),
-            new PointData(330, 470));
+    // Gathering tile status: green "Active" while Burden Bearer waits for the next wilderness march.
     static final AreaData GATHERING_COOLDOWN_OCR_AREA = new AreaData(
             new PointData(379, 282),
             new PointData(477, 338));
-    private static final AreaData FOOD_COOLDOWN_OCR_AREA = new AreaData(
-            new PointData(522, 288),
-            new PointData(626, 318));
-    static final AreaData STAMINA_COOLDOWN_OCR_AREA = new AreaData(
-            new PointData(229, 285),
-            new PointData(334, 320));
+    // The selected skill's "On cooldown: [Nd ]HH:MM:SS" line. The small tile timers wrap "1d" onto a
+    // second line and misread (live: "55", "81d22:40:13"); this line is one size for every skill.
+    static final AreaData SELECTED_SKILL_COOLDOWN_LINE_AREA = new AreaData(
+            new PointData(120, 1068),
+            new PointData(600, 1110));
     private static final PointData SKILL_LEVEL_OCR_TOP_LEFT = new PointData(276, 779);
     private static final PointData SKILL_LEVEL_OCR_BOTTOM_RIGHT = new PointData(363, 811);
 
@@ -103,7 +100,11 @@ public class PetSkillsRoutine extends DelayedTask {
     private static final int FALLBACK_RESCHEDULE_MINUTES = 5;
     private static final int SKILL_LEVEL_OCR_MAX_RETRIES = 3;
     private static final int OCR_RETRY_DELAY_MS = 200;
-    private static final int GATHERING_ACTIVE_RECHECK_MINUTES = 1;
+    // Burden Bearer stays Active until any march reaches a wilderness tile, including regular
+    // Gather marches. A sent bonus march clears it within minutes; when none could be sent, the
+    // next regular Gather march can still use it, so a one-minute world search loop only wastes time.
+    static final Duration GATHERING_MARCH_SENT_RECHECK = Duration.ofMinutes(5);
+    static final Duration GATHERING_MARCH_NOT_SENT_RECHECK = Duration.ofMinutes(15);
     private static final int GATHERING_MAX_LEVEL_ADJUSTMENTS = 20;
     private static final int GATHERING_SAME_TARGET_ATTEMPTS = 2;
     private static final Duration GATHERING_DEPLOYMENT_GUARD = Duration.ofMinutes(15);
@@ -115,7 +116,8 @@ public class PetSkillsRoutine extends DelayedTask {
     private static final int STAMINA_PER_LEVEL = 5;
     private static final int STAMINA_FALLBACK_VALUE = 35; // Level 1 equivalent
 
-    private static final OcrSettingsData COOLDOWN_OCR_SETTINGS = CommonOCRSettings.RED_DURATION_SETTINGS;
+    private static final Pattern COOLDOWN_LINE = Pattern.compile(
+            "cooldown\\s*:?\\s*(?:(\\d{1,2})\\s*d\\s*)?(\\d{1,2}):([0-5]\\d):([0-5]\\d)\\s*$");
 
     private static final OcrSettingsData SKILL_LEVEL_OCR_SETTINGS = OcrSettingsData.assembler()
             .charWhitelist("0123456789")
@@ -408,7 +410,7 @@ public class PetSkillsRoutine extends DelayedTask {
         if (isGatheringSkillActive()) {
             if (hasRecentGatheringDeployment()) {
                 logInfo("Gathering skill is still Active after its bonus march. Waiting for cooldown state.");
-                scheduleGatheringActiveRecheck();
+                scheduleGatheringActiveRecheck(GATHERING_MARCH_SENT_RECHECK);
                 return;
             }
 
@@ -434,13 +436,21 @@ public class PetSkillsRoutine extends DelayedTask {
             recordGatheringDeployment();
             logInfo("Gathering bonus march deployed. Waiting for the Active state to clear.");
         } else {
-            logWarning("Gathering bonus march not deployed: " + result.logValue + ". Retrying while the skill is Active.");
+            logWarning("Gathering bonus march not deployed: " + result.logValue
+                    + ". Rechecking in " + GATHERING_MARCH_NOT_SENT_RECHECK.toMinutes()
+                    + " minutes; a regular Gather march can also use the Active skill.");
         }
-        scheduleGatheringActiveRecheck();
+        scheduleGatheringActiveRecheck(gatheringActiveRecheck(result));
     }
 
-    private void scheduleGatheringActiveRecheck() {
-        updateEarliestCooldown(LocalDateTime.now().plusMinutes(GATHERING_ACTIVE_RECHECK_MINUTES));
+    static Duration gatheringActiveRecheck(GatheringDeployResult result) {
+        return result == GatheringDeployResult.DEPLOYED
+                ? GATHERING_MARCH_SENT_RECHECK
+                : GATHERING_MARCH_NOT_SENT_RECHECK;
+    }
+
+    private void scheduleGatheringActiveRecheck(Duration delay) {
+        updateEarliestCooldown(LocalDateTime.now().plus(delay));
     }
 
     private boolean hasRecentGatheringDeployment() {
@@ -604,30 +614,14 @@ public class PetSkillsRoutine extends DelayedTask {
      * @param skill the skill whose cooldown to read
      */
     private void readAndTrackCooldown(PetSkill skill) {
-        Duration cooldownDuration;
-
-        switch (skill) {
-            case STAMINA:
-                cooldownDuration = readSkillCooldown(STAMINA_COOLDOWN_OCR_AREA);
-                break;
-
-            case FOOD:
-                cooldownDuration = readSkillCooldown(FOOD_COOLDOWN_OCR_AREA);
-                break;
-
-            case TREASURE:
-                cooldownDuration = readSkillCooldown(TREASURE_COOLDOWN_OCR_AREA);
-                break;
-
-            case GATHERING:
-                cooldownDuration = readSkillCooldown(
-                        GATHERING_COOLDOWN_OCR_AREA,
-                        CommonOCRSettings.RED_MULTILINE_DURATION_SETTINGS);
-                break;
-
-            default:
-                cooldownDuration = null;
-        }
+        Duration cooldownDuration = durationHelper.attemptRecognition(
+                SELECTED_SKILL_COOLDOWN_LINE_AREA.topLeft(),
+                SELECTED_SKILL_COOLDOWN_LINE_AREA.bottomRight(),
+                5, // Max retries
+                200L, // Retry delay in ms
+                CommonOCRSettings.PET_SKILL_COOLDOWN_LINE_SETTINGS,
+                text -> parseCooldownLine(text) != null,
+                PetSkillsRoutine::parseCooldownLine);
 
         if (cooldownDuration == null) {
             logWarning("Failed to read cooldown for " + skill.name() + ". Using 5 minute fallback cooldown.");
@@ -645,24 +639,27 @@ public class PetSkillsRoutine extends DelayedTask {
     }
 
     /**
-     * Reads the cooldown duration from the UI using OCR for a specific skill area.
-     * 
-     * @param area The area containing the cooldown text
-     * @return Duration representing the cooldown time, or null if OCR fails
+     * Parses the selected skill's "On cooldown: [Nd ]HH:MM:SS" line.
+     *
+     * @return the remaining cooldown, or null unless the whole value follows the "cooldown" label
      */
-    private Duration readSkillCooldown(AreaData area) {
-        return readSkillCooldown(area, COOLDOWN_OCR_SETTINGS);
-    }
-
-    private Duration readSkillCooldown(AreaData area, OcrSettingsData settings) {
-        return durationHelper.attemptRecognition(
-                area.topLeft(),
-                area.bottomRight(),
-                5, // Max retries
-                200L, // Retry delay in ms
-                settings,
-                GameTimeUtils::isAcceptedFormat,
-                GameTimeUtils::parseDuration);
+    static Duration parseCooldownLine(String text) {
+        if (text == null) {
+            return null;
+        }
+        var match = COOLDOWN_LINE.matcher(text.trim());
+        if (!match.find()) {
+            return null;
+        }
+        int hours = Integer.parseInt(match.group(2));
+        if (hours > 23) {
+            return null;
+        }
+        long days = match.group(1) == null ? 0 : Long.parseLong(match.group(1));
+        return Duration.ofDays(days)
+                .plusHours(hours)
+                .plusMinutes(Integer.parseInt(match.group(3)))
+                .plusSeconds(Integer.parseInt(match.group(4)));
     }
 
     /**
@@ -1190,7 +1187,7 @@ public class PetSkillsRoutine extends DelayedTask {
         return true;
     }
 
-    private enum GatheringDeployResult {
+    enum GatheringDeployResult {
         DEPLOYED("deployed"),
         NO_IDLE_MARCH("no idle march slot"),
         NO_TROOPS("no deployable troops"),
