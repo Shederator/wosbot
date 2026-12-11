@@ -2,6 +2,5 @@
 * text=auto eol=lf
 *.bat text eol=crlf
 
-# Windows natives and tessdata are regular Git objects. The macOS ADB binary
-# stays in Git LFS.
-tools/adb/mac/adb filter=lfs diff=lfs merge=lfs -text
+# Native binaries and tessdata are regular Git objects.
+tools/adb/mac/adb -text

@@ -35,9 +35,9 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
         with:
-          lfs: true
+          lfs: false
 
-      - name: Verify Git LFS assets are real binaries
+      - name: Verify shipped binaries are real files
         run: build-support/verification/check_lfs_assets.sh
 
       - name: Set up JDK 21

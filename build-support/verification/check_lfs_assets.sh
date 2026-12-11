@@ -10,6 +10,7 @@
 # Usage: build-support/verification/check_lfs_assets.sh [workspace]
 
 set -euo pipefail
+export LC_ALL=C
 
 workspace="${1:-.}"
 cd "${workspace}"
