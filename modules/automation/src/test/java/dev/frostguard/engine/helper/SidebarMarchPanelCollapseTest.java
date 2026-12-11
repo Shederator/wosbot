@@ -9,6 +9,7 @@ import dev.frostguard.engine.emulator.EmulatorInstance;
 import dev.frostguard.engine.input.TapInteractionService;
 import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.engine.nav.SidebarSection;
+import dev.frostguard.engine.nav.SidebarTestFrames;
 import dev.frostguard.vision.match.OpenCvPatternLocator;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -35,6 +36,14 @@ class SidebarMarchPanelCollapseTest {
     @Test
     void expandedFourMarchPanelIsCollapsedBeforeTheSidebarTrigger() throws Exception {
         Rig rig = new Rig();
+        assertTrue(rig.navigator.openSection(SidebarSection.WILDERNESS));
+        assertEquals(List.of("collapse", "sidebar"), rig.actions);
+        assertEquals(0, rig.unsafeTaps);
+    }
+
+    @Test
+    void snowyDaylightExpandedPanelIsCollapsedInsteadOfTappingATabOnTheMap() throws Exception {
+        Rig rig = new Rig("/navigation/sidebar-daylight-20261211/daylight-expanded-closed.png");
         assertTrue(rig.navigator.openSection(SidebarSection.WILDERNESS));
         assertEquals(List.of("collapse", "sidebar"), rig.actions);
         assertEquals(0, rig.unsafeTaps);
@@ -177,8 +186,12 @@ class SidebarMarchPanelCollapseTest {
         boolean sidebarOpensOnCollapse;
 
         Rig() throws Exception {
+            this("/navigation/march-panel/four-gathering-expanded.png");
+        }
+
+        Rig(String expandedResource) throws Exception {
             BufferedImage expanded;
-            try (var stream = getClass().getResourceAsStream("/navigation/march-panel/four-gathering-expanded.png")) {
+            try (var stream = getClass().getResourceAsStream(expandedResource)) {
                 expanded = ImageIO.read(Objects.requireNonNull(stream));
             }
             expandedRoot = rgba(expanded);
@@ -236,17 +249,9 @@ class SidebarMarchPanelCollapseTest {
     }
 
     private static RawImageData sectionFrame() {
-        BufferedImage frame = new BufferedImage(720, 1280, BufferedImage.TYPE_INT_RGB);
-        var graphics = frame.createGraphics();
-        for (AreaData area : new AreaData[] { CommonGameAreas.LEFT_MENU_CLOSE,
-                CommonGameAreas.sidebarTabSample(SidebarSection.WILDERNESS) }) {
-            graphics.setColor(java.awt.Color.WHITE);
-            graphics.fillRect(area.topLeft().getX(), area.topLeft().getY(),
-                    area.bottomRight().getX() - area.topLeft().getX() + 1,
-                    area.bottomRight().getY() - area.topLeft().getY() + 1);
-        }
-        graphics.dispose();
-        return rgba(frame);
+        byte[] bytes = new byte[720 * 1280 * 4];
+        SidebarTestFrames.paintOpenSidebar(bytes, 720, SidebarSection.WILDERNESS);
+        return RawImageData.capture(bytes, 720, 1280, 32);
     }
 
     private static RawImageData rgba(BufferedImage frame) {

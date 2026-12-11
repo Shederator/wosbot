@@ -7,9 +7,12 @@ evidence rather than assuming that an open or tab tap succeeded.
 The selected tab is classified from the fill brightness of fixed interior samples. In the
 five supplied 720 x 1280 frames, the selected sample averages 165-172 while unselected
 samples average 84-97. The classifier requires both a minimum brightness and a wide lead
-over the next tab. It also requires the stable near-white close-handle anchor so changing
-map scenery cannot masquerade as a selected tab. A missing classification is an
-unknown/closed state, not permission to continue tapping.
+over the next tab. It also requires the near-white close-handle anchor and every tab sample
+in the sidebar's saturated blue palette (blue at least 70 above red; live tabs lead by 95+).
+The anchor alone is not enough: on a bright snow World map a closed sidebar's anchor and
+Daily sample read near-white (blue lead below 40) and were once classified as an open Daily
+tab, so the navigator skipped the march-panel collapse and tapped the map. A missing
+classification is an unknown/closed state, not permission to continue tapping.
 
 Opening the collapsed panel retains one fixed handle area because no stable visible target
 exists in the supplied open-panel frames. The tap region is restricted to the interior of the
