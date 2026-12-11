@@ -27,6 +27,28 @@ public final class SettingValidators {
         return rangedInteger(label, 0, Integer.MAX_VALUE);
     }
 
+    public static boolean supportsMacEmulatorIdentifiers() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("mac");
+    }
+
+    public static SettingValidator<String> emulatorIdentifier(boolean macOS) {
+        return input -> {
+            String value = trimmed(input);
+            if (macOS && value.matches("[A-Za-z0-9._-]+:[0-9]{1,5}")) {
+                int port = Integer.parseInt(value.substring(value.indexOf(':') + 1));
+                if (port >= 1 && port <= 65535 && value.length() <= 40) {
+                    return ValidationResult.valid(value);
+                }
+            } else if ((macOS ? rangedInteger("Emulator number", 0, 65535)
+                    : nonNegativeInteger("Emulator number")).validate(value).isValid()) {
+                return ValidationResult.valid(value);
+            }
+            return ValidationResult.invalid(macOS
+                    ? "Enter an emulator number, port, or host:port."
+                    : "Emulator number must be a non-negative whole number.");
+        };
+    }
+
     public static SettingValidator<Integer> integer(String label) {
         return input -> {
             String candidate = trimmed(input);

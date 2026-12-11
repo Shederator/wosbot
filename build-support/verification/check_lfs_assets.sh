@@ -10,6 +10,7 @@
 # Usage: build-support/verification/check_lfs_assets.sh [workspace]
 
 set -euo pipefail
+export LC_ALL=C
 
 workspace="${1:-.}"
 cd "${workspace}"
@@ -20,6 +21,7 @@ required=(
   "tools/adb/adb.exe"
   "tools/adb/AdbWinApi.dll"
   "tools/adb/AdbWinUsbApi.dll"
+  "tools/adb/mac/adb"
   "tools/tesseract/chi_sim.traineddata"
   "tools/tesseract/eng.traineddata"
   "tools/tesseract/osd.traineddata"
@@ -41,7 +43,11 @@ for asset in "${required[@]}"; do
     continue
   fi
   # Every real asset here is far larger than any stub could be.
-  size="$(stat -c%s "${asset}")"
+  if stat -c%s "${asset}" >/dev/null 2>&1; then
+    size="$(stat -c%s "${asset}")"
+  else
+    size="$(stat -f%z "${asset}")"
+  fi
   if [[ "${size}" -lt 10240 ]]; then
     echo "::error file=${asset}::Required binary is implausibly small (${size} bytes)."
     failed=1
