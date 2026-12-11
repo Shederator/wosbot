@@ -96,6 +96,21 @@ public final class CommonOCRSettings {
             buildConfig("ExpertBonusRemainingChests0123456789(): ", true,
                     255, 255, 255, TextLayout.SINGLE_LINE);
 
+    // Minister appointment slot text: dark slate on pale blue, such as "13:30-14:00",
+    // "UTC: 2026/12/11 13:30-14:00" or "Successfully reserved: 13:30-14:00".
+    public static final OcrSettingsData MINISTER_SLOT_TEXT_SETTINGS =
+            OcrSettingsData.builder()
+                    .textLayout(TextLayout.SINGLE_LINE)
+                    .allowedGlyphs(LATIN_LETTERS + "0123456789:-/")
+                    .build();
+
+    // Occupant column of a slot row: grey "None" when free, an avatar when held.
+    public static final OcrSettingsData MINISTER_SLOT_OCCUPANT_SETTINGS =
+            OcrSettingsData.builder()
+                    .textLayout(TextLayout.SINGLE_WORD)
+                    .allowedGlyphs(LATIN_LETTERS)
+                    .build();
+
     // extraction pattern for pulling first integer from noisy OCR text
     public static final Pattern NUMBER_PATTERN = Pattern.compile(".*?(\\d+).*");
 

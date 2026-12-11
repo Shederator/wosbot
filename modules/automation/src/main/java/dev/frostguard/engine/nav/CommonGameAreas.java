@@ -285,4 +285,32 @@ public final class CommonGameAreas {
     public static final int CHARACTER_NAME_ABOVE_FURNACE_BOTTOM_OFFSET_Y = 10;
     public static final int CHARACTER_NAME_ABOVE_FURNACE_X_START          = 210;
     public static final int CHARACTER_NAME_ABOVE_FURNACE_X_END            = 500;
+
+    // Castle Battle > Appointment > Minister of Education, measured on 720x1280 frames from 2026-12-11.
+    public static final AreaData CASTLE_BATTLE_APPOINTMENT_SEARCH = AreaData.of(0, 960, 720, 1140);
+    public static final AreaData MINISTER_CARD_GRID_SEARCH = AreaData.of(30, 670, 690, 1250);
+    // Quick Apply is centred when the account is not seated and moves left of Relieve while it is.
+    public static final AreaData MINISTER_QUICK_APPLY_SEARCH = AreaData.of(120, 1080, 520, 1190);
+    // Relieve appears only while this account holds the seat.
+    public static final AreaData MINISTER_RELIEVE_SEARCH = AreaData.of(400, 1080, 690, 1190);
+    public static final AreaData MINISTER_DIALOG_CLOSE = AreaData.of(648, 98, 684, 132);
+    // "Successfully reserved: 13:30-14:00" above the Unreserve/View buttons once this account holds a slot.
+    public static final AreaData MINISTER_RESERVED_SUMMARY = AreaData.of(100, 1040, 620, 1078);
+    // Scrollable slot rows below the stats box; date headers interrupt the 90 px row rhythm.
+    public static final AreaData MINISTER_SLOT_LIST = AreaData.of(56, 500, 664, 1025);
+    public static final int MINISTER_SLOT_ROW_HALF_HEIGHT = 22;
+    public static final int MINISTER_SLOT_TIME_X_START = 60;
+    public static final int MINISTER_SLOT_TIME_X_END = 235;
+    public static final int MINISTER_SLOT_OCCUPANT_X_START = 288;
+    public static final int MINISTER_SLOT_OCCUPANT_X_END = 372;
+    public static final AreaData MINISTER_SLOT_LIST_SWIPE = AreaData.of(330, 700, 390, 950);
+    // Quick Apply popup: "UTC: 2026/12/11 13:30-14:00" with a UTC/local toggle at the end of the line.
+    public static final AreaData MINISTER_QUICK_APPLY_SLOT_LINE = AreaData.of(60, 598, 600, 640);
+    public static final AreaData MINISTER_QUICK_APPLY_CONFIRM_SEARCH = AreaData.of(360, 720, 690, 820);
+    public static final AreaData MINISTER_QUICK_APPLY_CANCEL = AreaData.of(70, 742, 330, 800);
+    // In local-time mode the longer label pushes the toggle right to about x=612.
+    public static final AreaData MINISTER_QUICK_APPLY_LOCAL_TOGGLE = AreaData.of(602, 606, 624, 632);
+    // Slot detail page opened by a row's Apply button.
+    public static final AreaData MINISTER_SLOT_DETAIL_APPLY_SEARCH = AreaData.of(200, 1030, 520, 1160);
+    public static final AreaData MINISTER_SLOT_DETAIL_CLOSE = AreaData.of(648, 141, 684, 176);
 }
