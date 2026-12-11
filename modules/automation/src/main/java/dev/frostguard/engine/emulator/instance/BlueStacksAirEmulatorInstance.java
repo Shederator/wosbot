@@ -1,13 +1,12 @@
 package dev.frostguard.engine.emulator.instance;
 
-import java.io.BufferedReader;
 import java.io.File;
-import java.io.InputStreamReader;
 import java.util.HashMap;
 import java.util.concurrent.TimeUnit;
 
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.platform.PlatformPaths;
+import com.android.ddmlib.IDevice;
 import dev.frostguard.engine.emulator.EmulatorInstance;
 import dev.frostguard.engine.service.ConfigService;
 import org.slf4j.Logger;
@@ -174,50 +173,11 @@ public class BlueStacksAirEmulatorInstance extends EmulatorInstance {
     }
 
     private boolean isAdbDeviceOnline(String emulatorNumber) {
-        String serial = getDeviceSerial(emulatorNumber);
         try {
-            String adb = getAdbPath();
-            ProcessBuilder connectPb = new ProcessBuilder(adb, "connect", serial);
-            Process connectProcess = connectPb.start();
-            connectProcess.waitFor(10, TimeUnit.SECONDS);
-            String connectOutput;
-            try (BufferedReader connectReader = new BufferedReader(new InputStreamReader(connectProcess.getInputStream()))) {
-                connectOutput = connectReader.readLine();
-            }
-
-            ProcessBuilder statePb = new ProcessBuilder(adb, "-s", serial, "get-state");
-            Process stateProcess = statePb.start();
-            boolean finished = stateProcess.waitFor(5, TimeUnit.SECONDS);
-            if (!finished) {
-                stateProcess.destroyForcibly();
-                return false;
-            }
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(stateProcess.getInputStream()))) {
-                String line = reader.readLine();
-                if (line != null && line.trim().equalsIgnoreCase("device")) {
-                    return true;
-                }
-            }
-
-            ProcessBuilder devicesPb = new ProcessBuilder(adb, "devices");
-            Process devicesProcess = devicesPb.start();
-            boolean devicesFinished = devicesProcess.waitFor(5, TimeUnit.SECONDS);
-            if (!devicesFinished) {
-                devicesProcess.destroyForcibly();
-                return false;
-            }
-            try (BufferedReader devicesReader = new BufferedReader(new InputStreamReader(devicesProcess.getInputStream()))) {
-                String line;
-                while ((line = devicesReader.readLine()) != null) {
-                    if (line.startsWith(serial) && line.contains("device")) {
-                        return true;
-                    }
-                }
-            }
-            LOG.debug("ADB state check failed for {}. connectOutput={}", serial, connectOutput);
-            return false;
-        } catch (Exception e) {
-            LOG.debug("ADB state check failed for {}: {}", serial, e.getMessage());
+            IDevice device = findDevice(emulatorNumber);
+            return device != null && device.isOnline();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
             return false;
         }
     }

@@ -90,7 +90,7 @@ public abstract class EmulatorInstance {
 
     // --- device discovery ---
 
-    private void waitForBridge() throws InterruptedException {
+    protected void waitForBridge() throws InterruptedException {
         for (int i = 0; i < BRIDGE_PROBE_LOOPS; i++) {
             if (bridge != null && bridge.hasInitialDeviceList()) return;
             Thread.sleep(BRIDGE_PROBE_WAIT);
@@ -114,7 +114,8 @@ public abstract class EmulatorInstance {
         return null;
     }
 
-    private IDevice scan(String serial) {
+    protected IDevice scan(String serial) {
+        if (bridge == null) return null;
         for (IDevice d : bridge.getDevices()) if (serial.equals(d.getSerialNumber())) return d;
         return null;
     }
