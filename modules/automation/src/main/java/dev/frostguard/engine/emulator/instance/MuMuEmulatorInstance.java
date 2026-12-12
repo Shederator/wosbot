@@ -8,7 +8,7 @@ import dev.frostguard.engine.emulator.capture.AdbScreenCapture;
 import dev.frostguard.engine.emulator.capture.CaptureResult;
 import dev.frostguard.engine.emulator.capture.ScreenCapture;
 import dev.frostguard.engine.emulator.capture.ScreenCaptureException;
-import dev.frostguard.engine.emulator.capture.mumu.MuMuNemuScreenCapture;
+import dev.frostguard.engine.emulator.capture.mumu.MuMuSession;
 import dev.frostguard.engine.emulator.capture.mumu.NemuTouchInput;
 import dev.frostguard.engine.error.ADBConnectionException;
 import org.slf4j.Logger;
@@ -36,7 +36,7 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
     // The monitor probes every few seconds; report each distinct probe problem once per instance.
     private final ConcurrentHashMap<String, String> probeProblems = new ConcurrentHashMap<>();
 
-    private final ConcurrentHashMap<String, ScreenCapture> captureBackends = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, MuMuSession> sessions = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, String> effectiveCaptureBackends = new ConcurrentHashMap<>();
     private final CaptureMethodEnum captureMethod;
     private final boolean nativeTouchEnabled;
@@ -78,7 +78,7 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
         if (captureMethod == CaptureMethodEnum.ADB || stoppedInstances.contains(idx)) {
             return captureAdbScreenshot(idx);
         }
-        ScreenCapture capture = captureBackends.computeIfAbsent(idx, this::createCaptureBackend);
+        ScreenCapture capture = sessions.computeIfAbsent(idx, this::openSession).capture();
         try {
             CaptureResult result = capture.capture(idx);
             String previous = effectiveCaptureBackends.put(idx, result.backend());
@@ -101,8 +101,8 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
         return super.captureScreenshot(instanceId);
     }
 
-    protected ScreenCapture createCaptureBackend(String instanceId) {
-        return new MuMuNemuScreenCapture(Paths.get(consolePath), instanceId,
+    protected MuMuSession openSession(String instanceId) {
+        return MuMuSession.open(Paths.get(consolePath), instanceId,
                 new AdbScreenCapture(this::captureAdbScreenshot));
     }
 
@@ -113,17 +113,14 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
         }
         boolean nativeUsed = false;
         if (nativeTouchEnabled && !stoppedInstances.contains(instance)) {
-            ScreenCapture capture = captureBackends.computeIfAbsent(instance, this::createCaptureBackend);
-            ScreenCapture primary = capture instanceof MuMuNemuScreenCapture composite ? composite.getPrimary() : capture;
-            if (primary instanceof NemuTouchInput touch) {
-                try {
-                    nativeUsed = touch.tryTouch(instance, from.getX(), from.getY(), to.getX(), to.getY(), durationMs);
-                } catch (InterruptedException cancelled) {
-                    Thread.currentThread().interrupt();
-                    throw ADBConnectionException.forDevice(getDeviceSerial(instance), "Touch cancelled; not replayed", cancelled);
-                } catch (ScreenCaptureException failure) {
-                    throw ADBConnectionException.forDevice(getDeviceSerial(instance), failure.getMessage(), failure);
-                }
+            NemuTouchInput touch = sessions.computeIfAbsent(instance, this::openSession).touch();
+            try {
+                nativeUsed = touch.tryTouch(instance, from.getX(), from.getY(), to.getX(), to.getY(), durationMs);
+            } catch (InterruptedException cancelled) {
+                Thread.currentThread().interrupt();
+                throw ADBConnectionException.forDevice(getDeviceSerial(instance), "Touch cancelled; not replayed", cancelled);
+            } catch (ScreenCaptureException failure) {
+                throw ADBConnectionException.forDevice(getDeviceSerial(instance), failure.getMessage(), failure);
             }
         }
         String effective = nativeUsed ? "mumu_ipc" : "adb";
@@ -136,10 +133,10 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
     @Override
     public void closeCaptureSessions() {
         IllegalStateException failure = null;
-        for (var entry : captureBackends.entrySet()) {
+        for (var entry : sessions.entrySet()) {
             try {
                 entry.getValue().close();
-                captureBackends.remove(entry.getKey(), entry.getValue());
+                sessions.remove(entry.getKey(), entry.getValue());
                 effectiveCaptureBackends.remove(entry.getKey());
                 effectiveInputBackends.remove(entry.getKey());
             } catch (RuntimeException exception) {
@@ -163,12 +160,12 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
     @Override
     public void closeEmulator(String identifier) {
         stoppedInstances.add(identifier);
-        ScreenCapture sc = captureBackends.remove(identifier);
+        MuMuSession session = sessions.remove(identifier);
         effectiveCaptureBackends.remove(identifier);
         effectiveInputBackends.remove(identifier);
-        if (sc != null) {
+        if (session != null) {
             try {
-                sc.close();
+                session.close();
             } catch (Exception e) {
                 log.debug("Error closing capture backend for instance {}", identifier, e);
             }

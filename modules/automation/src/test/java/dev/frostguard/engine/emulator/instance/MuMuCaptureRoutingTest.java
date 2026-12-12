@@ -7,7 +7,7 @@ import dev.frostguard.engine.emulator.capture.AdbScreenCapture;
 import dev.frostguard.engine.emulator.capture.CaptureResult;
 import dev.frostguard.engine.emulator.capture.ScreenCapture;
 import dev.frostguard.engine.emulator.capture.ScreenCaptureException;
-import dev.frostguard.engine.emulator.capture.mumu.MuMuNemuScreenCapture;
+import dev.frostguard.engine.emulator.capture.mumu.MuMuSession;
 import dev.frostguard.engine.error.ADBConnectionException;
 import org.junit.jupiter.api.Test;
 
@@ -46,8 +46,8 @@ class MuMuCaptureRoutingTest {
     @Test
     void unavailableNativeUsesActualCompositeFallbackForTheRequestedInstance() {
         TestMuMu backend = new TestMuMu(CaptureMethodEnum.MUMU_NEMU_IPC);
-        backend.factory = instance -> new MuMuNemuScreenCapture(java.nio.file.Path.of("missing-mumu-install"),
-                instance, new AdbScreenCapture(backend::captureAdbScreenshot));
+        backend.factory = instance -> MuMuSession.open(java.nio.file.Path.of("missing-mumu-install"),
+                instance, new AdbScreenCapture(backend::captureAdbScreenshot)).capture();
         assertSame(FRAME, backend.captureScreenshot("1"));
         assertSame(FRAME, backend.captureScreenshot("1"));
         assertEquals(List.of("1", "1"), backend.adbCalls);
@@ -203,6 +203,9 @@ class MuMuCaptureRoutingTest {
         TestMuMu(MuMuManagerClient client, CaptureMethodEnum method) { super("unused-manager", client, method, false); }
         @Override protected void initBridge() { }
         @Override protected RawImageData captureAdbScreenshot(String instance) { adbCalls.add(instance); return FRAME; }
-        @Override protected ScreenCapture createCaptureBackend(String instance) { factoryCalls++; return factory.apply(instance); }
+        @Override protected MuMuSession openSession(String instance) {
+            factoryCalls++;
+            return new MuMuSession(factory.apply(instance), (target, x, y, endX, endY, durationMs) -> false);
+        }
     }
 }

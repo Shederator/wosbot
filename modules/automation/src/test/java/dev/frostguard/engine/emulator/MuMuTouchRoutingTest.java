@@ -6,6 +6,7 @@ import dev.frostguard.api.domain.PointData;
 import dev.frostguard.engine.emulator.capture.CaptureResult;
 import dev.frostguard.engine.emulator.capture.ScreenCapture;
 import dev.frostguard.engine.emulator.capture.ScreenCaptureException;
+import dev.frostguard.engine.emulator.capture.mumu.MuMuSession;
 import dev.frostguard.engine.emulator.capture.mumu.NemuTouchInput;
 import dev.frostguard.engine.emulator.instance.MuMuEmulatorInstance;
 import dev.frostguard.engine.error.ADBConnectionException;
@@ -87,7 +88,11 @@ class MuMuTouchRoutingTest {
         @Override protected void initBridge() { }
         @Override protected void sendAdbTap(String idx, PointData point) { adb.add("tap:" + idx + ":" + point.getX() + ":" + point.getY()); }
         @Override protected void sendAdbSwipe(String idx, PointData from, PointData to, Integer duration) { adb.add("swipe:" + idx + ":" + duration); }
-        @Override protected ScreenCapture createCaptureBackend(String instance) { created++; return new FakeTouch(); }
+        @Override protected MuMuSession openSession(String instance) {
+            created++;
+            FakeTouch fake = new FakeTouch();
+            return new MuMuSession(fake, fake);
+        }
 
         private final class FakeTouch implements ScreenCapture, NemuTouchInput {
             @Override public boolean tryTouch(String instance, int x, int y, int endX, int endY, int duration)

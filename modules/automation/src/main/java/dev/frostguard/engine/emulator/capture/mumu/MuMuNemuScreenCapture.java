@@ -6,7 +6,6 @@ import dev.frostguard.engine.emulator.capture.ScreenCaptureException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.nio.file.Path;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -28,10 +27,6 @@ public class MuMuNemuScreenCapture implements ScreenCapture {
     private String activeInstance;
     private Long activeSourceGeneration;
     private volatile boolean closed;
-
-    public MuMuNemuScreenCapture(Path mumuRoot, String targetInstance, ScreenCapture adbFallback) {
-        this(new MuMuNemuProcessCapture(mumuRoot, targetInstance), adbFallback);
-    }
 
     MuMuNemuScreenCapture(ScreenCapture primary, ScreenCapture fallback) {
         this.primary = Objects.requireNonNull(primary, "primary required");
@@ -118,10 +113,6 @@ public class MuMuNemuScreenCapture implements ScreenCapture {
             return false;
         }
         return primary.isAvailable(instance) || fallback.isAvailable(instance);
-    }
-
-    public ScreenCapture getPrimary() {
-        return primary;
     }
 
     @Override
