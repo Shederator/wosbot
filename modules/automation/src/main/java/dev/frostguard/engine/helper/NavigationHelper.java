@@ -56,6 +56,18 @@ public class NavigationHelper {
                     .withMinSearchMillis(3_000)
                     .build();
 
+    /**
+     * The clouds between city and world have been seen lasting about four seconds. Back pressed
+     * during them is applied to the arriving scene, where it opens the quit-game dialog.
+     */
+    private static final TemplateSearchHelper.SearchConfig SCENE_ARRIVAL_SEARCH =
+            TemplateSearchHelper.SearchConfig.builder()
+                    .withMaxAttempts(2)
+                    .withDelay(300)
+                    .withThreshold(SearchConfigConstants.DEFAULT_SINGLE.getThreshold())
+                    .withMinSearchMillis(8_000)
+                    .build();
+
     private static final PointData EVENT_TAB_SEARCH_TOP_LEFT = new PointData(0, 80);
     private static final PointData EVENT_TAB_SEARCH_BOTTOM_RIGHT = new PointData(720, 210);
     private static final PointData EVENT_TAB_RESET_FROM = new PointData(80, 120);
@@ -762,7 +774,7 @@ public class NavigationHelper {
                     taps.tapInside(w);
                     interruptibleWait(2000);
                     if (searcher.locatePattern(TemplatesEnum.GAME_HOME_FURNACE,
-                            SearchConfigConstants.DEFAULT_SINGLE).isFound()) return target;
+                            SCENE_ARRIVAL_SEARCH).isFound()) return target;
                 }
             } else if (target == LaunchPoint.WORLD && atHome) {
                 ImageSearchResultData h = searcher.locatePattern(TemplatesEnum.GAME_HOME_FURNACE,
@@ -772,7 +784,7 @@ public class NavigationHelper {
                     taps.tapInside(h);
                     interruptibleWait(2000);
                     if (searcher.locatePattern(TemplatesEnum.GAME_HOME_WORLD,
-                            SearchConfigConstants.DEFAULT_SINGLE).isFound()) return target;
+                            SCENE_ARRIVAL_SEARCH).isFound()) return target;
                 }
             }
 
@@ -780,7 +792,7 @@ public class NavigationHelper {
             if (!atHome && !atWorld) {
                 broadcastDebug("Unknown screen - back (" + pass + "/" + budget + ")");
                 checkpoint.run();
-                emu.pressBack(device);
+                pressBack();
                 interruptibleWait(300);
             }
             pass++;
@@ -811,7 +823,11 @@ public class NavigationHelper {
         logs.emit(TpMessageSeverityEnum.DEBUG, "NavigationHelper", accountName, msg);
     }
 
-    private void interruptibleWait(long ms) {
+    void pressBack() {
+        emu.pressBack(device);
+    }
+
+    void interruptibleWait(long ms) {
         try { Thread.sleep(ms); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
     }
 
