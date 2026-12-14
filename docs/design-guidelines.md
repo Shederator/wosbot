@@ -50,6 +50,10 @@ than immediately detecting the same state again.
 
 ## Bounded And Safe Execution
 
+When a loop waits for a screen to be drawn or loaded, bound it by elapsed time as
+well as attempts. Capture speed differs by backend, so an attempt count alone is
+not a duration.
+
 Every loop needs a timeout, retry limit, or explicit state transition. Expected
 exit paths must reschedule or intentionally stop. Centralize scheduling decisions
 when practical to avoid hidden double-rescheduling, and verify important actions

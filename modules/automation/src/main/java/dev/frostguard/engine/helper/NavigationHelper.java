@@ -48,6 +48,14 @@ public class NavigationHelper {
                     .withArea(WORLD_INTEL_BUTTON_AREA)
                     .build();
 
+    private static final TemplateSearchHelper.SearchConfig ALLIANCE_MENU_ENTRY_SEARCH =
+            TemplateSearchHelper.SearchConfig.builder()
+                    .withMaxAttempts(3)
+                    .withDelay(200)
+                    .withThreshold(90)
+                    .withMinSearchMillis(3_000)
+                    .build();
+
     private static final PointData EVENT_TAB_SEARCH_TOP_LEFT = new PointData(0, 80);
     private static final PointData EVENT_TAB_SEARCH_BOTTOM_RIGHT = new PointData(720, 210);
     private static final PointData EVENT_TAB_RESET_FROM = new PointData(80, 120);
@@ -86,10 +94,17 @@ public class NavigationHelper {
 
     public NavigationHelper(EmulatorController emuManager, String emulatorNumber,
                             AccountDescriptor profile) {
+        this(emuManager, emulatorNumber, profile,
+                TapInteractionService.forController(emuManager, emulatorNumber),
+                new TemplateSearchHelper(emuManager, emulatorNumber, profile));
+    }
+
+    NavigationHelper(EmulatorController emuManager, String emulatorNumber, AccountDescriptor profile,
+                     TapInteractionService taps, TemplateSearchHelper searcher) {
         this.emu = emuManager;
         this.device = emulatorNumber;
-        this.taps = TapInteractionService.forController(emuManager, emulatorNumber);
-        this.searcher = new TemplateSearchHelper(emuManager, emulatorNumber, profile);
+        this.taps = taps;
+        this.searcher = searcher;
         this.log = new ProfileContextLogger(NavigationHelper.class, profile);
         this.accountName = profile.getName();
         this.logs = LoggingService.obtain();
@@ -111,8 +126,7 @@ public class NavigationHelper {
         else if (menu == AllianceMenu.HELP) tpl = TemplatesEnum.ALLIANCE_HELP_BUTTON;
         else tpl = TemplatesEnum.ALLIANCE_TRIUMPH_BUTTON;
 
-        ImageSearchResultData hit = searcher.locatePattern(tpl,
-                SearchConfigConstants.SINGLE_WITH_RETRIES);
+        ImageSearchResultData hit = searcher.locatePattern(tpl, ALLIANCE_MENU_ENTRY_SEARCH);
         if (!hit.isFound()) return false;
         taps.tapInside(hit, 1, 1000);
         return true;
