@@ -90,7 +90,33 @@ class StaminaHelperHudReadTest {
         assertEquals(1, ui.cleanupCount);
     }
 
+    @Test
+    void waitsForTheClosingScreenBeforeTappingTheHud() {
+        RecordingHudUi ui = new RecordingHudUi(42);
+        ui.hudReadyAt = 900;
+
+        new StaminaHelper(StaminaService.getServices(), 9305L, ui).updateStaminaFromHud();
+
+        assertTrue(ui.openedAt >= 900, "tapped after " + ui.openedAt + " ms");
+        assertEquals(42, StaminaService.getServices().findCurrentStamina(9305L).orElseThrow());
+    }
+
+    @Test
+    void aHudThatIsNeverRecognisedStillGetsOneBoundedAttempt() {
+        RecordingHudUi ui = new RecordingHudUi(null);
+        ui.hudReadyAt = Long.MAX_VALUE;
+
+        new StaminaHelper(StaminaService.getServices(), 9306L, ui).updateStaminaFromHud();
+
+        assertEquals(1, ui.dialogOpenCount);
+        assertTrue(ui.openedAt >= 3_000 && ui.openedAt <= 4_000, "tapped after " + ui.openedAt + " ms");
+        assertTrue(StaminaService.getServices().findCurrentStamina(9306L).isEmpty());
+    }
+
     private static final class RecordingHudUi implements StaminaHelper.HudStaminaUi {
+        private long now;
+        private long hudReadyAt;
+        private long openedAt;
         private final Integer reading;
         private boolean failRead;
         private final List<String> events = new ArrayList<>();
@@ -105,7 +131,23 @@ class StaminaHelperHudReadTest {
         }
 
         @Override
+        public boolean hudVisible() {
+            return now >= hudReadyAt;
+        }
+
+        @Override
+        public void pause(long millis) {
+            now += millis;
+        }
+
+        @Override
+        public long monotonicMillis() {
+            return now;
+        }
+
+        @Override
         public void openStaminaDialog(int settleMs) {
+            openedAt = now;
             events.add("open-hud");
             dialogOpenCount++;
         }

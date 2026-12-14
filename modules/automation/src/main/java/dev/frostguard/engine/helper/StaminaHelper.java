@@ -1,5 +1,6 @@
 package dev.frostguard.engine.helper;
 
+import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.configs.TpMessageSeverityEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.RawImageData;
@@ -9,6 +10,7 @@ import dev.frostguard.engine.input.TapInteractionService;
 import dev.frostguard.engine.input.TapJitterPolicy;
 import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.engine.nav.CommonOCRSettings;
+import dev.frostguard.engine.nav.SearchConfigConstants;
 import dev.frostguard.engine.schedule.StaminaWaitScheduler;
 import dev.frostguard.engine.service.LoggingService;
 import dev.frostguard.engine.service.StaminaService;
@@ -26,6 +28,8 @@ import java.time.LocalDateTime;
 public class StaminaHelper {
 
     private static final int STAMINA_DIALOG_SETTLE_MS = 1000;
+    private static final long HUD_WAIT_MS = 3_000L;
+    private static final long HUD_CHECK_PAUSE_MS = 200L;
     private static final int STAMINA_OCR_ATTEMPTS = 5;
     private static final long STAMINA_OCR_RETRY_MS = 200L;
 
@@ -43,6 +47,9 @@ public class StaminaHelper {
     private final HudStaminaUi hudStaminaUi;
 
     interface HudStaminaUi {
+        boolean hudVisible() throws Exception;
+        void pause(long millis);
+        long monotonicMillis();
         void openStaminaDialog(int settleMs) throws Exception;
         Integer readStamina(int attempts, long retryMs) throws Exception;
         void cleanup() throws Exception;
@@ -67,6 +74,28 @@ public class StaminaHelper {
             emitInfo("Obtain-more dialog: synchronized tracked stamina " + tracked + " -> " + observed);
         });
         this.hudStaminaUi = new HudStaminaUi() {
+            @Override
+            public boolean hudVisible() {
+                RawImageData frame = device.captureScreen(deviceSlot);
+                return isOnFrame(frame, TemplatesEnum.GAME_HOME_FURNACE)
+                        || isOnFrame(frame, TemplatesEnum.GAME_HOME_WORLD);
+            }
+
+            private boolean isOnFrame(RawImageData frame, TemplatesEnum template) {
+                return device.locatePattern(deviceSlot, frame, template,
+                        SearchConfigConstants.DEFAULT_SINGLE.getThreshold()).isFound();
+            }
+
+            @Override
+            public void pause(long millis) {
+                StaminaHelper.this.pause(millis);
+            }
+
+            @Override
+            public long monotonicMillis() {
+                return System.nanoTime() / 1_000_000L;
+            }
+
             @Override
             public void openStaminaDialog(int settleMs) {
                 taps.tapInside(CommonGameAreas.HUD_STAMINA_ENTRY, 1, settleMs);
@@ -105,12 +134,25 @@ public class StaminaHelper {
         this.hudStaminaUi = hudStaminaUi;
     }
 
+    /** A tap sent while Chief Profile or another screen is still closing is lost. */
+    private void awaitHud() throws Exception {
+        long startedAt = hudStaminaUi.monotonicMillis();
+        while (!hudStaminaUi.hudVisible()) {
+            if (hudStaminaUi.monotonicMillis() - startedAt >= HUD_WAIT_MS) {
+                emitDebug("City/World not recognised within " + HUD_WAIT_MS + " ms; trying the HUD entry once");
+                return;
+            }
+            hudStaminaUi.pause(HUD_CHECK_PAUSE_MS);
+        }
+    }
+
     // Reads the stable City/World HUD entry via bounded OCR retries, persists, then closes its dialog.
     public void updateStaminaFromHud() {
         emitDebug("Opening HUD stamina dialog");
         long startMs = System.currentTimeMillis();
 
         try {
+            awaitHud();
             hudStaminaUi.openStaminaDialog(STAMINA_DIALOG_SETTLE_MS);
 
             Integer reading = hudStaminaUi.readStamina(STAMINA_OCR_ATTEMPTS, STAMINA_OCR_RETRY_MS);
