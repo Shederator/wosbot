@@ -2,6 +2,7 @@ package dev.frostguard.tasks.pets;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.image.BufferedImage;
@@ -24,7 +25,6 @@ import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.nav.CommonOCRSettings;
-import dev.frostguard.vision.convert.GameTimeUtils;
 import dev.frostguard.vision.ocr.OcrEngine;
 import dev.frostguard.vision.match.OpenCvPatternLocator;
 
@@ -114,8 +114,9 @@ class PetAdventureFrameTest {
             AreaData text = PetAdventureDecisions.pillTextArea(timer);
             String clock = OcrEngine.recognizeText(frame, text.topLeft(), text.bottomRight(),
                     CommonOCRSettings.MARCH_QUEUE_TIMER_SETTINGS);
-            assertTrue(GameTimeUtils.isAcceptedFormat(clock), () -> "Rejected pill text: " + clock);
-            remaining.add(GameTimeUtils.parseDuration(clock));
+            Duration countdown = PetAdventureDecisions.pinCountdown(clock);
+            assertNotNull(countdown, () -> "Rejected pill text: " + clock);
+            remaining.add(countdown);
         }
 
         assertEquals(List.of(Duration.parse("PT2H50M49S"), Duration.parse("PT2H50M51S")),
