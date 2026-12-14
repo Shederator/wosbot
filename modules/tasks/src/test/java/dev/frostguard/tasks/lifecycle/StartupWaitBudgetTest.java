@@ -83,6 +83,20 @@ class StartupWaitBudgetTest {
     }
 
     @Test
+    void screenLostAfterTheGameLoadedDoesNotWaitForAnotherLoad() throws Exception {
+        Scenario scenario = new Scenario(15, 0);
+        assertTrue(scenario.routine.waitForHomeScreen());
+        scenario.homeReadyAt = Long.MAX_VALUE;
+        long lostAt = scenario.now;
+
+        assertThrows(ProfileCooldownException.class, scenario.routine::waitForHomeScreen);
+
+        assertEquals(1, scenario.backPresses.size());
+        long waited = scenario.backPresses.getFirst() - lostAt;
+        assertTrue(waited >= 50_000 && waited <= 60_000, "Android Back sent after " + waited + " ms");
+    }
+
+    @Test
     void slowCaptureStillGetsTenPassiveChecks() throws Exception {
         Scenario scenario = new Scenario(3_000, Long.MAX_VALUE);
 
@@ -95,9 +109,11 @@ class StartupWaitBudgetTest {
         private final List<Long> backPresses = new ArrayList<>();
         private final InitializeRoutine routine;
         private long now;
+        private long homeReadyAt;
         private int passiveWaitsBeforeBack;
 
         private Scenario(long captureMillis, long homeReadyAt) throws Exception {
+            this.homeReadyAt = homeReadyAt;
             RawImageData loading = frame(new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB));
             RawImageData home = frame(homeImage());
             routine = new InitializeRoutine(ACCOUNT, TpDailyTaskEnum.INITIALIZE) {
@@ -126,7 +142,7 @@ class StartupWaitBudgetTest {
                 @Override
                 public RawImageData captureScreenshot(String idx) {
                     now += captureMillis;
-                    return now >= homeReadyAt ? home : loading;
+                    return now >= Scenario.this.homeReadyAt ? home : loading;
                 }
             };
             Constructor<EmulatorController> constructor = EmulatorController.class.getDeclaredConstructor();

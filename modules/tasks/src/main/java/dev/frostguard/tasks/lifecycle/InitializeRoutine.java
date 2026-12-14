@@ -118,6 +118,7 @@ public class InitializeRoutine extends DelayedTask {
 	private int trekExitHintDismissals = 0;
 	private String lastVerifiedStartupState = "initialization started";
 	private RawImageData lastStartupFrame;
+	private boolean gameLoaded;
 	private final DiagnosticSnapshotStore startupSnapshots = DiagnosticSnapshotStore.forCurrentWorkspace();
 
 	/**
@@ -165,6 +166,7 @@ public class InitializeRoutine extends DelayedTask {
 	@Override
 	protected void execute() {
 		lastStartupFrame = null;
+		gameLoaded = false;
 		setRecurring(false);
 
 		ensureEmulatorRunning();
@@ -378,7 +380,8 @@ public class InitializeRoutine extends DelayedTask {
 		long startedAt = monotonicMillis();
 		boolean homeScreenFound = false;
 
-		while (!StartupRecoveryPolicy.homeScreenWaitExhausted(attempts, elapsedSince(startedAt))) {
+		while (!StartupRecoveryPolicy.homeScreenWaitExhausted(
+				attempts, elapsedSince(startedAt), gameLoaded)) {
 			if (searchForHomeScreen()) {
 				homeScreenFound = true;
 				lastVerifiedStartupState = "home/world screen";
@@ -437,6 +440,7 @@ public class InitializeRoutine extends DelayedTask {
 			return recoverUnknownStartupBlocker(attempts, elapsedSince(startedAt));
 		}
 		
+		gameLoaded = true;
 		return true;
 	}
 

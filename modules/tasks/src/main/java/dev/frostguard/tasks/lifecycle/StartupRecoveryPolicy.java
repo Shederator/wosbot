@@ -19,9 +19,11 @@ final class StartupRecoveryPolicy {
     /**
      * Both limits must be used up before recovery input. Checks alone end too early with a fast
      * capture backend, because the game needs the same time to load however fast it is observed.
+     * Once the game has loaded, a missing home screen is a blocker and needs no loading time.
      */
-    static boolean homeScreenWaitExhausted(int checks, Duration waited) {
-        return checks >= MIN_HOME_SCREEN_CHECKS && waited.compareTo(MIN_HOME_SCREEN_WAIT) >= 0;
+    static boolean homeScreenWaitExhausted(int checks, Duration waited, boolean gameLoaded) {
+        return checks >= MIN_HOME_SCREEN_CHECKS
+                && (gameLoaded || waited.compareTo(MIN_HOME_SCREEN_WAIT) >= 0);
     }
 
     static UnknownBlockerAction forUnknownBlocker(boolean gameForeground, int completedBackAttempts) {

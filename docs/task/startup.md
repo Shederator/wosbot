@@ -36,7 +36,8 @@ Initialization distinguishes startup blockers before attempting recovery:
 - An unknown blocker first receives at least ten passive checks over at least
   two minutes. The time limit exists because a fast capture backend used up ten
   checks in about 70 seconds while the game was still not ready (live,
-  2026-12-14); slow captures already took about two minutes. If Whiteout Survival
+  2026-12-14); slow captures already took about two minutes. After home/world has
+  been seen once in the same start, only the ten checks apply. If Whiteout Survival
   still owns the Android foreground window, Frostguard sends Android Back once
   and then reuses only verified startup handlers while requiring a fresh
   home/world postcondition. This covers stacked game-owned event and promotional
