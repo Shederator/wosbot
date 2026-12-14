@@ -81,6 +81,9 @@ public class NavigationHelper {
     private static final long CRYSTAL_LAB_CHECK_DELAY_MS = 500L;
     private static final long CRYSTAL_LAB_CITY_SETTLE_MS = 1_000L;
     private static final long BUILDING_NAVIGATION_SETTLE_MS = 500L;
+    private static final int FARM_ENTRY_CHECKS = 4;
+    /** The Intel map has been seen taking about four seconds to replace the world map. */
+    private static final long INTEL_SCREEN_WAIT_MS = 6_000L;
 
     private final TemplateSearchHelper searcher;
     private final EmulatorController emu;
@@ -158,9 +161,7 @@ public class NavigationHelper {
             swipeToBakeryEntry();
             waitForBuildingTransition();
         } else if (destination == BuildingDestination.FARM) {
-            swipeToFarmEntry();
-            waitForBuildingTransition();
-            if (!isFarmEntryVisible()) {
+            if (!scrollToFarmEntry()) {
                 pressBackFromSurvivorStatus();
                 if (farmExpected) {
                     broadcastWarn("Farm entry was not confirmed after the bounded Survivor Status scroll");
@@ -184,6 +185,18 @@ public class NavigationHelper {
 
     void tapSurvivorStatusEntry() {
         taps.tapInside(CommonGameAreas.SURVIVOR_STATUS_ENTRY);
+    }
+
+    /** Repeats the swipe with each check because one sent before the list has opened is lost. */
+    private boolean scrollToFarmEntry() {
+        for (int check = 1; check <= FARM_ENTRY_CHECKS; check++) {
+            swipeToFarmEntry();
+            waitForBuildingTransition();
+            if (isFarmEntryVisible()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     void swipeToFarmEntry() {
@@ -430,24 +443,23 @@ public class NavigationHelper {
     }
 
     boolean isIntelScreenActive() {
-        for (int probe = 1; probe <= 2; probe++) {
-            ImageSearchResultData screenOne = searcher.locatePattern(TemplatesEnum.INTEL_SCREEN_1,
-                    SearchConfigConstants.DEFAULT_SINGLE);
-            if (screenOne != null && screenOne.isFound()) {
+        long startedAt = monotonicMillis();
+        do {
+            if (isIntelTemplateVisible(TemplatesEnum.INTEL_SCREEN_1)
+                    || isIntelTemplateVisible(TemplatesEnum.INTEL_SCREEN_2)) {
                 return true;
             }
-            ImageSearchResultData screenTwo = searcher.locatePattern(TemplatesEnum.INTEL_SCREEN_2,
-                    SearchConfigConstants.DEFAULT_SINGLE);
-            if (screenTwo != null && screenTwo.isFound()) {
-                return true;
-            }
-            if (probe == 1) {
-                if (!waitForIntelTransition(300)) {
-                    return false;
-                }
-            }
-        }
+        } while (monotonicMillis() - startedAt < INTEL_SCREEN_WAIT_MS && waitForIntelTransition(300));
         return false;
+    }
+
+    boolean isIntelTemplateVisible(TemplatesEnum template) {
+        ImageSearchResultData hit = searcher.locatePattern(template, SearchConfigConstants.DEFAULT_SINGLE);
+        return hit != null && hit.isFound();
+    }
+
+    long monotonicMillis() {
+        return System.nanoTime() / 1_000_000L;
     }
 
     boolean waitForIntelTransition(long milliseconds) {

@@ -52,7 +52,9 @@ class BuildingNavigationTest {
         RecordingNavigation navigation = new RecordingNavigation(false);
 
         assertFalse(navigation.navigateToBuilding(BuildingDestination.FARM));
-        assertEquals(List.of("home", "survivor", "wait", "scroll-farm", "wait", "farm-ocr", "back"),
+        assertEquals(List.of("home", "survivor", "wait",
+                "scroll-farm", "wait", "farm-ocr", "scroll-farm", "wait", "farm-ocr",
+                "scroll-farm", "wait", "farm-ocr", "scroll-farm", "wait", "farm-ocr", "back"),
                 navigation.actions);
     }
 
