@@ -53,6 +53,34 @@ public class CharacterSwitchHelper {
         this.ocr = new ResilientOcrExecutor<>(new BotOcrEngine(emuManager, emulatorNumber));
     }
 
+    record IdentityAreas(AreaData id, AreaData name) {
+    }
+
+    /**
+     * Sections under the profile card (Gift Showcase, Collection Gallery) push it up, so both rows
+     * move between accounts. The copy button beside the ID marks where they are. Without it the usual
+     * positions are used, and the exact identity match still rejects a read from the wrong place.
+     */
+    static IdentityAreas identityAreas(ImageSearchResultData copyIcon) {
+        AreaData id = CommonGameAreas.CHARACTER_ID_OCR_AREA;
+        AreaData name = CommonGameAreas.CHARACTER_NAME_OCR_AREA;
+        if (copyIcon == null || !copyIcon.isFound()) {
+            return new IdentityAreas(id, name);
+        }
+        PointData icon = copyIcon.getPoint();
+        int shift = icon.getY() - (id.topLeft().getY() + id.bottomRight().getY()) / 2;
+        // The button follows the last digit, so its position also bounds the ID on the right.
+        return new IdentityAreas(
+                shiftedRow(id, shift, icon.getX() - CommonGameAreas.CHARACTER_ID_COPY_ICON_CLEARANCE_X),
+                shiftedRow(name, shift, name.bottomRight().getX()));
+    }
+
+    /** Moves the area vertically, up for a negative shift, and ends it at the given right edge. */
+    private static AreaData shiftedRow(AreaData area, int shiftY, int right) {
+        return new AreaData(new PointData(area.topLeft().getX(), area.topLeft().getY() + shiftY),
+                new PointData(right, area.bottomRight().getY() + shiftY));
+    }
+
     static MatchResult evaluateMatch(String wantId, String liveId, String wantName, String liveName) {
         if (!blank(wantId)) {
             if (blank(liveId) || !ID_DIGITS.matcher(liveId.strip()).matches()) {
@@ -102,8 +130,10 @@ public class CharacterSwitchHelper {
             return MatchStatus.UNKNOWN;
         }
 
-        String liveId = blank(wantId) ? null : ocrRead(CommonGameAreas.CHARACTER_ID_OCR_AREA, idOcrCfg());
-        String liveName = blank(wantId) ? ocrRead(CommonGameAreas.CHARACTER_NAME_OCR_AREA, nameOcrCfg()) : null;
+        IdentityAreas rows = identityAreas(findTemplate(TemplatesEnum.GAME_PROFILE_ID_COPY_ICON,
+                CommonGameAreas.PROFILE_ID_COPY_ICON_AREA));
+        String liveId = blank(wantId) ? null : ocrRead(rows.id(), idOcrCfg());
+        String liveName = blank(wantId) ? ocrRead(rows.name(), nameOcrCfg()) : null;
         MatchResult result = evaluateMatch(wantId, liveId, wantName, liveName);
         if (result.ok()) {
             log.info("Char verified OK: " + result.detail());
