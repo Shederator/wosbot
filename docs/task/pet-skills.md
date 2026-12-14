@@ -9,6 +9,8 @@ skill. The small red tile timers wrap `1d` onto a second line over the pet art;
 on 2026-12-05 they read Treasure as `55` and `81d22:40:13`, which rescheduled
 Pet Skills about every minute. Accept a value only when it follows the
 `cooldown` label and is a valid clock; otherwise use the 5-minute fallback.
+The log names that fallback as the reason for the next visit, and the selected
+panel is retained under `logs/snapshot/petskills/`.
 Evidence: `pet-skill-selected-*-20261205.png` in `PetSkillsCooldownOcrFrameTest`.
 
 ## Gathering (Burden Bearer)

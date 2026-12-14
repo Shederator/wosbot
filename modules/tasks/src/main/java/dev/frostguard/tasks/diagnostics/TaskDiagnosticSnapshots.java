@@ -21,7 +21,7 @@ public final class TaskDiagnosticSnapshots {
         return capture(takeFrame, activity, type, DiagnosticSnapshotStore.forCurrentWorkspace());
     }
 
-    static String capture(Supplier<RawImageData> takeFrame, String activity, String type,
+    public static String capture(Supplier<RawImageData> takeFrame, String activity, String type,
             DiagnosticSnapshotStore store) {
         try {
             if (!store.isEnabled()) {
