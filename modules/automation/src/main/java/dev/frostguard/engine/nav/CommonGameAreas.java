@@ -262,6 +262,9 @@ public final class CommonGameAreas {
     public static final AreaData CHARACTER_NAME_OCR_AREA = region(280, 830, 600, 885);
     // Row 2: Character ID (skips 'ID:' prefix and space, covers 9 digits, stops before copy icon)
     public static final AreaData CHARACTER_ID_OCR_AREA   = region(315, 895, 465, 935);
+    /** The copy button beside the ID. The row moves with the sections shown under the profile card. */
+    public static final AreaData PROFILE_ID_COPY_ICON_AREA = region(420, 400, 560, 1150);
+    public static final int CHARACTER_ID_COPY_ICON_CLEARANCE_X = 19;
 
     public static final AreaData PROFILE_SETTINGS_BUTTON_AREA =
             region(540, 1150, 720, 1250);
