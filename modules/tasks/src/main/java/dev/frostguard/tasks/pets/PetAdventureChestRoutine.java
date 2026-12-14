@@ -11,10 +11,14 @@ import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.engine.schedule.DelayedTask;
+import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.engine.nav.SearchConfigConstants;
+import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -169,6 +173,12 @@ public class PetAdventureChestRoutine extends DelayedTask {
 			rescheduleForChestCompletion();
 			return;
 		}
+		Integer attempts = readRemainingAttempts();
+		if (attempts != null && attempts == 0) {
+			logInfo("No Pet Adventure attempts remain today; this visit only claims.");
+			rescheduleWithoutAttempts(0);
+			return;
+		}
 		startAvailableChests();
 	}
 
@@ -299,7 +309,7 @@ public class PetAdventureChestRoutine extends DelayedTask {
 	 * <li>Safety iteration limit reached</li>
 	 * </ol>
 	 */
-	private void startAvailableChests() {
+	void startAvailableChests() {
 		logDebug("Starting available adventure chests");
 
 		int iterationCount = 0;
@@ -379,13 +389,19 @@ public class PetAdventureChestRoutine extends DelayedTask {
 						+ chestResult.getPoint());
 				continue;
 			}
-			return startIdleChest(chestTemplate, chestResult);
+			return startIdleChest(chestTemplate, chestResult, foundCount(timers));
 		}
 
 		return ChestStartResult.NOT_FOUND;
 	}
 
-	private ChestStartResult startIdleChest(TemplatesEnum chestTemplate, ImageSearchResultData chestResult) {
+	private static int foundCount(List<ImageSearchResultData> results) {
+		return results == null ? 0
+				: (int) results.stream().filter(result -> result != null && result.isFound()).count();
+	}
+
+	private ChestStartResult startIdleChest(TemplatesEnum chestTemplate, ImageSearchResultData chestResult,
+			int runningPins) {
 		logInfo("Found " + chestTemplate + ". Attempting to start adventure");
 
 		tapInside(chestResult.getPoint(), chestResult.getPoint());
@@ -450,8 +466,10 @@ public class PetAdventureChestRoutine extends DelayedTask {
 				SearchConfigConstants.DEFAULT_SINGLE);
 
 		if (noAttemptsMessage.isFound()) {
-			logInfo("No more adventure attempts available. Rescheduling for next game reset");
-			rescheduleToGameReset();
+			logInfo("No more adventure attempts available; returning to the map to read running countdowns.");
+			pressBack();
+			sleepTask(500);
+			rescheduleWithoutAttempts(runningPins);
 			return ChestStartResult.NO_ATTEMPTS;
 		}
 
@@ -466,30 +484,85 @@ public class PetAdventureChestRoutine extends DelayedTask {
 	// ========================================================================
 
 	/**
-	 * Reschedules the task for chest completion check (2 hours).
-	 * 
-	 * <p>
-	 * Used when chests have been started and we need to wait for them
-	 * to complete before claiming rewards.
+	 * Reschedules for the earliest running adventure, read from the map pin countdowns.
+	 * Falls back to two hours when the earliest completion is unknown.
 	 */
-	private void rescheduleForChestCompletion() {
-		LocalDateTime nextCheck = LocalDateTime.now().plusHours(CHEST_COMPLETION_HOURS);
-		reschedule(nextCheck);
-		logInfo("Rescheduled for chest completion check at " +
-				nextCheck.format(TIME_FORMATTER));
+	void rescheduleForChestCompletion() {
+		PetAdventureDecisions.NextVisit next = PetAdventureDecisions.nextCompletionCheck(
+				now(), readRunningAdventures(), Duration.ofHours(CHEST_COMPLETION_HOURS));
+		reschedule(next.at());
+		logInfo("Rescheduled for chest completion check at " + next.at().format(DATETIME_FORMATTER)
+				+ " (" + next.basis() + ")");
+	}
+
+	private PetAdventureDecisions.RunningAdventures readRunningAdventures() {
+		List<ImageSearchResultData> timers = templateSearchHelper.locateAllPatterns(
+				TemplatesEnum.PETS_CHEST_ADVENTURE_TIMER,
+				ADVENTURE_TIMERS);
+		List<Duration> remaining = new ArrayList<>();
+		int unreadable = 0;
+		if (timers != null) {
+			for (ImageSearchResultData timer : timers) {
+				if (timer == null || !timer.isFound()) {
+					continue;
+				}
+				AreaData text = PetAdventureDecisions.pillTextArea(timer);
+				Duration countdown = durationHelper.attemptRecognition(
+						text.topLeft(),
+						text.bottomRight(),
+						2,
+						200L,
+						CommonOCRSettings.MARCH_QUEUE_TIMER_SETTINGS,
+						read -> PetAdventureDecisions.pinCountdown(read) != null,
+						PetAdventureDecisions::pinCountdown);
+				if (countdown == null) {
+					unreadable++;
+					logDebug("Pet Adventure countdown unreadable at " + timer.getPoint());
+				} else {
+					remaining.add(countdown);
+				}
+			}
+		}
+		return new PetAdventureDecisions.RunningAdventures(remaining, unreadable);
 	}
 
 	/**
-	 * Reschedules the task to the next game reset (00:00 UTC).
-	 * 
-	 * <p>
-	 * Used when all daily attempts have been exhausted.
+	 * With no attempts left, returns only to claim: at the completion check while anything is
+	 * running, or at the game reset when that is sooner or nothing is running.
+	 *
+	 * @param pinsSeenRunning running pins already seen on the map during this visit; the map may
+	 *                        not be back in view after the no-attempts message
 	 */
-	private void rescheduleToGameReset() {
-		LocalDateTime nextReset = GameTimeUtils.dailyResetTime();
-		reschedule(nextReset);
-		logInfo("Rescheduled to next game reset: " +
-				nextReset.format(DATETIME_FORMATTER));
+	void rescheduleWithoutAttempts(int pinsSeenRunning) {
+		PetAdventureDecisions.NextVisit next = PetAdventureDecisions.nextVisitWithoutAttempts(
+				now(), readRunningAdventures().withAtLeast(pinsSeenRunning),
+				Duration.ofHours(CHEST_COMPLETION_HOURS), gameReset());
+		reschedule(next.at());
+		logInfo("Rescheduled without attempts at " + next.at().format(DATETIME_FORMATTER)
+				+ " (" + next.basis() + ")");
+	}
+
+	LocalDateTime now() {
+		return LocalDateTime.now();
+	}
+
+	LocalDateTime gameReset() {
+		return GameTimeUtils.dailyResetTime();
+	}
+
+	private Integer readRemainingAttempts() {
+		AreaData banner = PetAdventureDecisions.ATTEMPTS_BANNER_AREA;
+		String text = stringHelper.attemptRecognition(
+				banner.topLeft(),
+				banner.bottomRight(),
+				2,
+				200L,
+				CommonOCRSettings.PET_ADVENTURE_ATTEMPTS_SETTINGS,
+				read -> PetAdventureDecisions.remainingAttempts(read) != null,
+				read -> read);
+		Integer attempts = PetAdventureDecisions.remainingAttempts(text);
+		logDebug("Pet Adventure remaining attempts: " + (attempts == null ? "unreadable" : attempts));
+		return attempts;
 	}
 
 	/**
