@@ -9,6 +9,7 @@ import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.engine.emulator.EmulatorController;
 import dev.frostguard.engine.service.LoggingService;
 import dev.frostguard.vision.logging.ProfileContextLogger;
+import dev.frostguard.vision.timing.RetryPacing;
 
 import java.util.List;
 import java.util.Objects;
@@ -82,9 +83,11 @@ public class TemplateSearchHelper {
                                               boolean mono, boolean multiScale) {
         ImageSearchResultData last;
         long startedAt = monotonicMillis();
+        long attemptStartedAt = startedAt;
         int a = 0;
         do {
-            if (a > 0) sleepWithPreemption(cfg.getDelayBetweenAttempts());
+            if (a > 0) pauseBeforeRetry(cfg, attemptStartedAt);
+            attemptStartedAt = monotonicMillis();
             a++;
             preemptionHook.run();
             last = multiScale ? doSearchMultiScale(tpl, cfg) : mono ? doSearchGrey(tpl, cfg) : doSearch(tpl, cfg);
@@ -101,9 +104,11 @@ public class TemplateSearchHelper {
                                                          boolean mono) {
         List<ImageSearchResultData> last;
         long startedAt = monotonicMillis();
+        long attemptStartedAt = startedAt;
         int a = 0;
         do {
-            if (a > 0) sleepWithPreemption(cfg.getDelayBetweenAttempts());
+            if (a > 0) pauseBeforeRetry(cfg, attemptStartedAt);
+            attemptStartedAt = monotonicMillis();
             a++;
             preemptionHook.run();
             last = mono ? doMultiGrey(tpl, cfg) : doMulti(tpl, cfg);
@@ -114,6 +119,11 @@ public class TemplateSearchHelper {
         } while (mayRetry(cfg, a, startedAt));
         dbg(tpl.name() + " multi not found after " + a + " attempts");
         return last;
+    }
+
+    private void pauseBeforeRetry(SearchConfig cfg, long attemptStartedAt) {
+        sleepWithPreemption(RetryPacing.pauseAfter(
+                monotonicMillis() - attemptStartedAt, cfg.getDelayBetweenAttempts()));
     }
 
     private boolean mayRetry(SearchConfig cfg, int attempts, long startedAt) {
@@ -140,7 +150,7 @@ public class TemplateSearchHelper {
         return emu.locatePatternMultiScale(device, tpl, c.getThreshold());
     }
 
-    private List<ImageSearchResultData> doMulti(TemplatesEnum tpl, SearchConfig c) {
+    List<ImageSearchResultData> doMulti(TemplatesEnum tpl, SearchConfig c) {
         if (c.hasArea())        return emu.locateAllPatterns(device, tpl, c.getArea().topLeft(), c.getArea().bottomRight(), c.getThreshold(), c.getMaxResults());
         if (c.hasCoordinates()) return emu.locateAllPatterns(device, tpl, c.getStartPoint(), c.getEndPoint(), c.getThreshold(), c.getMaxResults());
         return emu.locateAllPatterns(device, tpl, c.getThreshold(), c.getMaxResults());
@@ -211,7 +221,7 @@ public class TemplateSearchHelper {
             public Builder withDelay(long v)      { this.delay = v; return this; }
             /**
              * Keeps retrying past the attempt limit until this much time has passed. Use it when the
-             * screen still has to be drawn: a fast capture backend can use up the attempts before that.
+             * screen may need longer to be drawn than the paced attempts allow.
              */
             public Builder withMinSearchMillis(long v) { this.minSearchMillis = v; return this; }
             public Builder withThreshold(int v)   { this.threshold = v; return this; }

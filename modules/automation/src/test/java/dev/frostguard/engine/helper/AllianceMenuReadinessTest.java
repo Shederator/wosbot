@@ -33,7 +33,7 @@ class AllianceMenuReadinessTest {
 
         assertFalse(scenario.openTechMenu());
         assertEquals(1, scenario.taps);
-        assertTrue(scenario.now >= 3_000 && scenario.now <= 3_500, "waited " + scenario.now + " ms");
+        assertTrue(scenario.now >= 3_000 && scenario.now <= 4_000, "waited " + scenario.now + " ms");
     }
 
     @Test

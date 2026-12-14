@@ -50,9 +50,11 @@ than immediately detecting the same state again.
 
 ## Bounded And Safe Execution
 
-When a loop waits for a screen to be drawn or loaded, bound it by elapsed time as
-well as attempts. Capture speed differs by backend, so an attempt count alone is
-not a duration.
+Capture speed differs by backend, so an attempt count alone is not a duration.
+`TemplateSearchHelper` and `ResilientOcrExecutor` pace their retries through
+`RetryPacing`; use them, or `RetryPacing` directly, instead of a hand-written
+capture loop. When a screen can take longer to load, also set a minimum duration
+such as `withMinSearchMillis`.
 
 Every loop needs a timeout, retry limit, or explicit state transition. Expected
 exit paths must reschedule or intentionally stop. Centralize scheduling decisions
