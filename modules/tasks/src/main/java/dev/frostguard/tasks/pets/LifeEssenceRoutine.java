@@ -319,6 +319,7 @@ public class LifeEssenceRoutine extends DelayedTask {
 		logDebug("Exiting Life Essence interface after an unfinished claim");
 		tapNear(EXIT_BUTTON);
 		sleepTask(1000);
+		navigationHelper.awaitCityAfterIsland();
 		scheduleRetry("Life Essence claim unfinished after " + confirmedClaims + " confirmed claims");
 	}
 
@@ -349,6 +350,7 @@ public class LifeEssenceRoutine extends DelayedTask {
 		logDebug("Exiting Life Essence interface");
 		tapNear(EXIT_BUTTON);
 		sleepTask(1000); // Wait for menu close
+		navigationHelper.awaitCityAfterIsland();
 
 		// Reset failure count on successful execution
 		if (consecutiveFailures > 0) {

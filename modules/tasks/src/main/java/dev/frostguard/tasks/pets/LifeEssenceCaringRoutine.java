@@ -255,6 +255,7 @@ public class LifeEssenceCaringRoutine extends DelayedTask {
 		logDebug("Closing all menus and returning to world map");
 		sleepTask(300);
 		tapInside(BACK_TO_MAP_BUTTON, BACK_TO_MAP_BUTTON, 2, 1000);
+		navigationHelper.awaitCityAfterIsland();
 	}
 
 	@Override

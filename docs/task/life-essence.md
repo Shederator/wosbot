@@ -6,6 +6,12 @@ island is not evidence that the next opportunity is the reset itself. No
 recharge duration was supplied. The scheduler must not invent one, and the
 marker count is not a storage capacity.
 
+Opening the island shows clouds for several seconds. On saved live frames the City
+button (`GAME_HOME_WORLD`) scored 54 percent on the clouds and 99.8 percent on the
+island, and buildings and markers were drawn a few seconds after it. Navigation
+therefore waits for that button and then five more seconds. An island that does
+not load is a failed navigation, never an empty island (live, 2026-12-14).
+
 A valid capture with no marker means the island is already collected. The
 routine then reschedules at the profile offset. A failed capture — device
 missing or offline, incomplete screencap, null frame, unsupported pixel depth,

@@ -94,6 +94,7 @@ public class NavigationHelper {
     private static final long CRYSTAL_LAB_CITY_SETTLE_MS = 1_000L;
     private static final long BUILDING_NAVIGATION_SETTLE_MS = 500L;
     private static final int FARM_ENTRY_CHECKS = 4;
+    private static final long ISLAND_DRAW_MS = 5_000L;
     /** The Intel map has been seen taking about four seconds to replace the world map. */
     private static final long INTEL_SCREEN_WAIT_MS = 6_000L;
 
@@ -370,6 +371,8 @@ public class NavigationHelper {
             reached = navigateToWildernessIntel(destination);
         } else if (destination == SidebarDestination.CRYSTAL_LABORATORY) {
             reached = navigateToCrystalLaboratory();
+        } else if (destination == SidebarDestination.LIFE_ESSENCE) {
+            reached = navigateToDirectSidebarDestination(destination) && awaitIsland();
         } else {
             reached = navigateToDirectSidebarDestination(destination);
         }
@@ -378,6 +381,24 @@ public class NavigationHelper {
             broadcastWarn("Sidebar navigation failed: " + destination);
         }
         return reached;
+    }
+
+    /**
+     * The island carries the same City button as the world map. Its buildings and claim markers
+     * are drawn a few seconds after that button, so an earlier capture looks like an empty island.
+     */
+    boolean awaitIsland() {
+        if (!searcher.locatePattern(TemplatesEnum.GAME_HOME_WORLD, SCENE_ARRIVAL_SEARCH).isFound()) {
+            broadcastWarn("Island did not finish loading");
+            return false;
+        }
+        interruptibleWait(ISLAND_DRAW_MS);
+        return true;
+    }
+
+    /** Waits for the city after the island exit so the next task does not press Back on the clouds. */
+    public void awaitCityAfterIsland() {
+        searcher.locatePattern(TemplatesEnum.GAME_HOME_FURNACE, SCENE_ARRIVAL_SEARCH);
     }
 
     boolean navigateToDirectSidebarDestination(SidebarDestination destination) {
