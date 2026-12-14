@@ -25,7 +25,10 @@ retry policy. The weekly scroll and the Like action run only after a clean
 finish.
 
 Alliance Life Essence caring is a separate routine: it spends up to three
-daily assists on other members' islands, then schedules the reset.
+daily assists on other members' islands, then schedules the reset. The island
+list fills in over a few seconds: the caring marker scored 78 percent while
+names were still missing and 98.7 percent once loaded, so the routine looks for
+at least five seconds before it treats the day's assists as spent.
 
 A marker is an orange region with a vivid-green leaf in its upper part. On both
 saved island frames the leaf centroid sits 6 to 14 pixels above the box center,

@@ -26,6 +26,13 @@ public class LifeEssenceCaringRoutine extends DelayedTask {
 
 	// Retry limits
 	private static final int MAX_ISLAND_SCROLL_ATTEMPTS = 10;
+
+	/** The island list fills in over a few seconds, and a miss postpones caring to the daily reset. */
+	static final SearchConfig CARING_AVAILABLE_SEARCH = SearchConfig.builder()
+			.withMaxAttempts(2)
+			.withDelay(300)
+			.withMinSearchMillis(5_000)
+			.build();
 	private static final int MAX_CARING_BUTTON_SEARCHES = 3;
 
 	// Default configuration values
@@ -129,7 +136,7 @@ public class LifeEssenceCaringRoutine extends DelayedTask {
 		// Search for daily attempt indicator
 		ImageSearchResultData dailyAttemptIndicator = templateSearchHelper.locatePattern(
 				TemplatesEnum.LIFE_ESSENCE_DAILY_CARING_AVAILABLE,
-				SearchConfig.builder().build());
+				CARING_AVAILABLE_SEARCH);
 
 		if (dailyAttemptIndicator.isFound()) {
 			logInfo("Daily caring attempt is available");
