@@ -176,7 +176,7 @@ public class PetAdventureChestRoutine extends DelayedTask {
 		Integer attempts = readRemainingAttempts();
 		if (attempts != null && attempts == 0) {
 			logInfo("No Pet Adventure attempts remain today; this visit only claims.");
-			rescheduleWithoutAttempts();
+			rescheduleWithoutAttempts(0);
 			return;
 		}
 		startAvailableChests();
@@ -309,7 +309,7 @@ public class PetAdventureChestRoutine extends DelayedTask {
 	 * <li>Safety iteration limit reached</li>
 	 * </ol>
 	 */
-	private void startAvailableChests() {
+	void startAvailableChests() {
 		logDebug("Starting available adventure chests");
 
 		int iterationCount = 0;
@@ -389,13 +389,19 @@ public class PetAdventureChestRoutine extends DelayedTask {
 						+ chestResult.getPoint());
 				continue;
 			}
-			return startIdleChest(chestTemplate, chestResult);
+			return startIdleChest(chestTemplate, chestResult, foundCount(timers));
 		}
 
 		return ChestStartResult.NOT_FOUND;
 	}
 
-	private ChestStartResult startIdleChest(TemplatesEnum chestTemplate, ImageSearchResultData chestResult) {
+	private static int foundCount(List<ImageSearchResultData> results) {
+		return results == null ? 0
+				: (int) results.stream().filter(result -> result != null && result.isFound()).count();
+	}
+
+	private ChestStartResult startIdleChest(TemplatesEnum chestTemplate, ImageSearchResultData chestResult,
+			int runningPins) {
 		logInfo("Found " + chestTemplate + ". Attempting to start adventure");
 
 		tapInside(chestResult.getPoint(), chestResult.getPoint());
@@ -463,7 +469,7 @@ public class PetAdventureChestRoutine extends DelayedTask {
 			logInfo("No more adventure attempts available; returning to the map to read running countdowns.");
 			pressBack();
 			sleepTask(500);
-			rescheduleWithoutAttempts();
+			rescheduleWithoutAttempts(runningPins);
 			return ChestStartResult.NO_ATTEMPTS;
 		}
 
@@ -523,10 +529,14 @@ public class PetAdventureChestRoutine extends DelayedTask {
 	/**
 	 * With no attempts left, returns only to claim: at the completion check while anything is
 	 * running, or at the game reset when that is sooner or nothing is running.
+	 *
+	 * @param pinsSeenRunning running pins already seen on the map during this visit; the map may
+	 *                        not be back in view after the no-attempts message
 	 */
-	void rescheduleWithoutAttempts() {
+	void rescheduleWithoutAttempts(int pinsSeenRunning) {
 		PetAdventureDecisions.NextVisit next = PetAdventureDecisions.nextVisitWithoutAttempts(
-				now(), readRunningAdventures(), Duration.ofHours(CHEST_COMPLETION_HOURS), gameReset());
+				now(), readRunningAdventures().withAtLeast(pinsSeenRunning),
+				Duration.ofHours(CHEST_COMPLETION_HOURS), gameReset());
 		reschedule(next.at());
 		logInfo("Rescheduled without attempts at " + next.at().format(DATETIME_FORMATTER)
 				+ " (" + next.basis() + ")");

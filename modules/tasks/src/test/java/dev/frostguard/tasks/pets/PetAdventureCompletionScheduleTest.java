@@ -110,6 +110,37 @@ class PetAdventureCompletionScheduleTest {
         assertVisitWithoutAttempts(NOW.plusHours(1), NOW.plusHours(1), "");
     }
 
+    // Live 2026-12-10: two pins were running before the tap, none were visible after leaving the
+    // no-attempts message, and the visit waited for the game reset.
+    @Test
+    void noAttemptsMessageKeepsThePinsSeenOnTheMapWhenTheyAreNotVisibleAfterwards() {
+        TestRoutine routine = new TestRoutine("03:07:54", "03:08:05");
+        routine.mapVisibleAfterNoAttempts = false;
+
+        routine.startAvailableChests();
+
+        assertEquals(List.of(FALLBACK), routine.scheduledTimes);
+        assertTrue(routine.lastInfo().contains("2 of 2 running countdowns unreadable"), routine.lastInfo());
+    }
+
+    @Test
+    void noAttemptsMessageUsesTheCountdownsWhenTheMapIsVisibleAfterwards() {
+        TestRoutine routine = new TestRoutine("03:07:54", "04:08:05");
+
+        routine.startAvailableChests();
+
+        assertEquals(List.of(NOW.plusHours(3).plusMinutes(8).plusSeconds(24)), routine.scheduledTimes);
+    }
+
+    @Test
+    void noAttemptsMessageWaitsForTheResetWhenNoPinWasRunning() {
+        TestRoutine routine = new TestRoutine();
+
+        routine.startAvailableChests();
+
+        assertEquals(List.of(RESET), routine.scheduledTimes);
+    }
+
     @Test
     void attemptsBannerParserNeedsTheCountAfterToday() {
         assertEquals(0, PetAdventureDecisions.remainingAttempts("Remaining attemts today: 0"));
@@ -132,7 +163,7 @@ class PetAdventureCompletionScheduleTest {
         TestRoutine routine = new TestRoutine(pins);
         routine.reset = reset;
 
-        routine.rescheduleWithoutAttempts();
+        routine.rescheduleWithoutAttempts(0);
 
         assertEquals(List.of(expected), routine.scheduledTimes);
         assertEquals(expected.equals(reset), routine.lastInfo().contains("game reset"), routine.lastInfo());
@@ -146,6 +177,8 @@ class PetAdventureCompletionScheduleTest {
         private final List<LocalDateTime> scheduledTimes = new ArrayList<>();
         private final List<String> infoMessages = new ArrayList<>();
         private LocalDateTime reset = RESET;
+        private boolean mapVisibleAfterNoAttempts = true;
+        private boolean noAttemptsShown;
 
         private TestRoutine(String... pins) {
             super(PROFILE, TpDailyTaskEnum.PET_ADVENTURE);
@@ -156,8 +189,20 @@ class PetAdventureCompletionScheduleTest {
             this.templateSearchHelper = new TemplateSearchHelper(emuManager, EMULATOR_NUMBER, profile) {
                 @Override
                 public List<ImageSearchResultData> locateAllPatterns(TemplatesEnum template, SearchConfig config) {
-                    assertEquals(TemplatesEnum.PETS_CHEST_ADVENTURE_TIMER, template);
-                    return timers;
+                    if (template == TemplatesEnum.PETS_CHEST_ADVENTURE_TIMER) {
+                        return noAttemptsShown && !mapVisibleAfterNoAttempts ? List.of() : timers;
+                    }
+                    return template == TemplatesEnum.PETS_CHEST_RED
+                            ? List.of(ImageSearchResultData.hit(600, 900, 95)) : List.of();
+                }
+
+                @Override
+                public ImageSearchResultData locatePattern(TemplatesEnum template, SearchConfig config) {
+                    if (template == TemplatesEnum.PETS_CHEST_ATTEMPT) {
+                        noAttemptsShown = true;
+                    }
+                    return template == TemplatesEnum.PETS_CHEST_SELECT || template == TemplatesEnum.PETS_CHEST_ATTEMPT
+                            ? ImageSearchResultData.hit(360, 1000, 95) : ImageSearchResultData.miss();
                 }
             };
             this.durationHelper = new ResilientOcrExecutor<>((settings, topLeft, bottomRight) -> {
@@ -178,6 +223,26 @@ class PetAdventureCompletionScheduleTest {
         @Override
         LocalDateTime gameReset() {
             return reset;
+        }
+
+        @Override
+        public boolean tapInside(ImageSearchResultData result) {
+            return true;
+        }
+
+        @Override
+        public void tapInside(PointData corner1, PointData corner2) {
+            // No emulator in this test.
+        }
+
+        @Override
+        public void pressBack() {
+            // No emulator in this test.
+        }
+
+        @Override
+        protected void sleepTask(long millis) {
+            // No animation to wait for.
         }
 
         @Override

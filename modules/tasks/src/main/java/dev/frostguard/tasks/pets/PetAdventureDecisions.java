@@ -153,6 +153,11 @@ final class PetAdventureDecisions {
         int total() {
             return remaining.size() + unreadable;
         }
+
+        /** Counts pins seen running earlier in the visit but missing from this read as unreadable. */
+        RunningAdventures withAtLeast(int seenRunning) {
+            return new RunningAdventures(remaining, Math.max(unreadable, seenRunning - remaining.size()));
+        }
     }
 
     /** A chosen visit time with the reason it was chosen. */

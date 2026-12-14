@@ -36,6 +36,11 @@ completion were not observed. A running pin that cannot be read may finish
 first: return at the earliest readable countdown or the 2-hour fallback,
 whichever is sooner. With no running pin, use the 2-hour fallback.
 
+After the no-attempts message one Back does not always show the map again. On
+2026-12-10 and 2026-12-12 three visits had just seen one or two running pins,
+then read none and waited for the reset. Pins seen before the tap therefore
+count as running but unreadable.
+
 Before starting, read the map banner `Remaining attempts today: N` at
 `(150,112)`-`(570,155)` (white text; no capital `O` in the glyph set so the
 count reads as `0`). The game shows only the remaining count, not X/Y. At `0`,
