@@ -26,6 +26,7 @@ import dev.frostguard.vision.match.OpenCvPatternLocator;
 import dev.frostguard.vision.ocr.OcrException;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.function.BooleanSupplier;
@@ -74,7 +75,6 @@ import java.util.function.Supplier;
 public class InitializeRoutine extends DelayedTask {
 
 	// ========== Home Screen Detection Constants ==========
-	private static final int MAX_HOME_SCREEN_ATTEMPTS = 10;
 	private static final int RESOURCE_DOWNLOAD_TIMEOUT_MINUTES = 10;
 	private static final int RESOURCE_DOWNLOAD_POLL_DELAY_MS = 5000;
 	private static final int MAX_RESOURCE_DOWNLOAD_ATTEMPTS =
@@ -343,12 +343,12 @@ public class InitializeRoutine extends DelayedTask {
 	 * Waits for the home or world screen to appear.
 	 * 
 	 * <p>
-	 * Continuously searches for home/world screen indicators up to
-	 * MAX_HOME_SCREEN_ATTEMPTS. If a reconnect popup is detected, throws
-	 * ProfileInReconnectStateException.
+	 * Continuously searches for home/world screen indicators until both the check
+	 * and time limits of {@link StartupRecoveryPolicy} are used up. If a reconnect
+	 * popup is detected, throws ProfileInReconnectStateException.
 	 * 
 	 * <p>
-	 * If home screen is not found after all attempts, one Android Back recovery is
+	 * If home screen is not found within those limits, one Android Back recovery is
 	 * allowed only while Whiteout Survival is verified in the foreground. A
 	 * remaining blocker enters a profile cooldown and releases the emulator slot.
 	 *
@@ -370,14 +370,15 @@ public class InitializeRoutine extends DelayedTask {
 	 * If home screen is found, returns true to allow caller to proceed with
 	 * character verification and initialization.
 	 * 
-	 * @return true if home screen was found, false if not found after max attempts
+	 * @return true if home screen was found, false if not found within the limits
 	 * @throws ProfileInReconnectStateException if reconnect popup detected
 	 */
-	private boolean waitForHomeScreen() {
+	boolean waitForHomeScreen() {
 		int attempts = 0;
+		long startedAt = monotonicMillis();
 		boolean homeScreenFound = false;
 
-		while (attempts < MAX_HOME_SCREEN_ATTEMPTS) {
+		while (!StartupRecoveryPolicy.homeScreenWaitExhausted(attempts, elapsedSince(startedAt))) {
 			if (searchForHomeScreen()) {
 				homeScreenFound = true;
 				lastVerifiedStartupState = "home/world screen";
@@ -433,10 +434,18 @@ public class InitializeRoutine extends DelayedTask {
 		}
 
 		if (!homeScreenFound) {
-			return recoverUnknownStartupBlocker();
+			return recoverUnknownStartupBlocker(attempts, elapsedSince(startedAt));
 		}
 		
 		return true;
+	}
+
+	private Duration elapsedSince(long startedAt) {
+		return Duration.ofMillis(monotonicMillis() - startedAt);
+	}
+
+	long monotonicMillis() {
+		return System.nanoTime() / 1_000_000L;
 	}
 
 	private MandatoryUpdateResult followMandatoryUpdateIfPresent() {
@@ -878,14 +887,14 @@ public class InitializeRoutine extends DelayedTask {
 	 * <li>Otherwise enter a cooldown that stops only the game and releases the slot</li>
 	 * </ol>
 	 */
-	private boolean recoverUnknownStartupBlocker() {
+	private boolean recoverUnknownStartupBlocker(int checks, Duration waited) {
 		boolean gameForeground = isGameForeground();
 		if (StartupRecoveryPolicy.forUnknownBlocker(gameForeground, unknownBlockerBackAttempts)
 				== StartupRecoveryPolicy.UnknownBlockerAction.TRY_GAME_BACK) {
 			unknownBlockerBackAttempts++;
 			lastVerifiedStartupState = "unknown startup screen with Whiteout Survival foreground";
-			logWarning("Home/world remained unavailable after " + MAX_HOME_SCREEN_ATTEMPTS
-					+ " passive checks. Whiteout Survival owns the foreground window; sending bounded Android Back recovery "
+			logWarning("Home/world remained unavailable after " + checks + " passive checks in "
+					+ waited.toSeconds() + " s. Whiteout Survival owns the foreground window; sending bounded Android Back recovery "
 					+ unknownBlockerBackAttempts + "/"
 					+ StartupRecoveryPolicy.MAX_UNKNOWN_BLOCKER_BACK_ATTEMPTS + ".");
 			pressBack();

@@ -33,7 +33,10 @@ Initialization distinguishes startup blockers before attempting recovery:
   `ACTION REQUIRED` incident, sends no Store input, stops the blocked game
   process, releases the emulator slot, and retries after one hour. Merely seeing
   the original in-game update dialog is not enough to create an incident.
-- An unknown blocker first receives ten passive checks. If Whiteout Survival
+- An unknown blocker first receives at least ten passive checks over at least
+  two minutes. The time limit exists because a fast capture backend used up ten
+  checks in about 70 seconds while the game was still not ready (live,
+  2026-12-14); slow captures already took about two minutes. If Whiteout Survival
   still owns the Android foreground window, Frostguard sends Android Back once
   and then reuses only verified startup handlers while requiring a fresh
   home/world postcondition. This covers stacked game-owned event and promotional
