@@ -17,6 +17,7 @@ public class TaskStateData {
     private String taskLabel;
     private boolean pending;
     private boolean executing;
+    // Time of the last attempt, successful or not. Persisted completion is tracked separately.
     private LocalDateTime lastCompletion;
     private LocalDateTime scheduledAt;
 
