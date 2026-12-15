@@ -79,6 +79,15 @@ class SidebarMarchPanelCollapseTest {
     }
 
     @Test
+    void oneUnknownFrameAfterCollapseStopsEvenWhenClearScreensFollow() throws Exception {
+        Rig rig = new Rig();
+        rig.unknownFrameAfterCollapse = true;
+        assertFalse(rig.navigator.openSection(SidebarSection.WILDERNESS));
+        assertEquals(List.of("collapse"), rig.actions);
+        assertEquals(0, rig.unsafeTaps);
+    }
+
+    @Test
     void cancelledCollapseDoesNotTapTheTriggerOrRepeatCollapse() throws Exception {
         Rig rig = new Rig();
         rig.cancelWait = true;
@@ -153,6 +162,7 @@ class SidebarMarchPanelCollapseTest {
     private static final class Backend extends EmulatorInstance {
         RawImageData current;
         RawImageData afterCollapse;
+        RawImageData nextFrameOnly;
         int pendingReads;
 
         Backend() { super("synthetic"); }
@@ -165,6 +175,11 @@ class SidebarMarchPanelCollapseTest {
             if (afterCollapse != null && pendingReads-- <= 0) {
                 current = afterCollapse;
                 afterCollapse = null;
+            }
+            if (nextFrameOnly != null) {
+                RawImageData once = nextFrameOnly;
+                nextFrameOnly = null;
+                return once;
             }
             return current;
         }
@@ -180,6 +195,7 @@ class SidebarMarchPanelCollapseTest {
         int waits;
         int collapseDelayReads;
         boolean loseRootAfterCollapse;
+        boolean unknownFrameAfterCollapse;
         boolean cancelWait;
         boolean collapsed;
         boolean reopenMarchPanelOnTrigger;
@@ -227,6 +243,9 @@ class SidebarMarchPanelCollapseTest {
                         ? RawImageData.capture(new byte[720 * 1280 * 4], 720, 1280, 32)
                         : sidebarOpensOnCollapse ? sectionFrame() : clearRoot;
                 backend.pendingReads = collapseDelayReads;
+                if (unknownFrameAfterCollapse) {
+                    backend.nextFrameOnly = RawImageData.capture(new byte[720 * 1280 * 4], 720, 1280, 32);
+                }
             } else if (contains(CommonGameAreas.LEFT_MENU_TRIGGER, point)) {
                 if (!collapsed && backend.current != clearRoot) unsafeTaps++;
                 actions.add("sidebar");

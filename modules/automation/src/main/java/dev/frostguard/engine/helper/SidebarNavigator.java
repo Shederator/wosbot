@@ -231,8 +231,11 @@ public final class SidebarNavigator {
         for (int check = 1; check <= TRANSITION_POLL_CHECKS; check++) {
             if (Thread.currentThread().isInterrupted()) return null;
             ScreenState observed = screenStates.read();
-            boolean ready = observed.section().isPresent()
-                    || observed.rootScreen() && !observed.marchPanelToggle().isFound();
+            if (observed.section().isEmpty() && !observed.rootScreen()) {
+                log.warn("Unknown screen after collapsing the World march panel; no sidebar trigger sent");
+                return null;
+            }
+            boolean ready = observed.section().isPresent() || !observed.marchPanelToggle().isFound();
             consecutiveClear = ready ? consecutiveClear + 1 : 0;
             if (consecutiveClear >= 2) return observed;
             if (check < TRANSITION_POLL_CHECKS && !transitionWaiter.waitFor(TRANSITION_POLL_MS)) return null;
