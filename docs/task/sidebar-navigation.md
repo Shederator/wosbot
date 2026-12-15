@@ -7,16 +7,27 @@ evidence rather than assuming that an open or tab tap succeeded.
 The selected tab is classified from the fill brightness of fixed interior samples. In the
 five supplied 720 x 1280 frames, the selected sample averages 165-172 while unselected
 samples average 84-97. The classifier requires both a minimum brightness and a wide lead
-over the next tab. It also requires the stable near-white close-handle anchor so changing
-map scenery cannot masquerade as a selected tab. A missing classification is an
-unknown/closed state, not permission to continue tapping.
+over the next tab. It also requires the near-white close-handle anchor and every tab sample
+in the sidebar's saturated blue palette (blue at least 70 above red; live tabs lead by 95+).
+The anchor alone is not enough: on a bright snow World map a closed sidebar's anchor and
+Daily sample read near-white (blue lead below 40) and were once classified as an open Daily
+tab, so the navigator skipped the march-panel collapse and tapped the map. A missing
+classification is an unknown/closed state, not permission to continue tapping.
 
 Opening the collapsed panel retains one fixed handle area because no stable visible target
 exists in the supplied open-panel frames. The tap region is restricted to the interior of the
 thin arrow at `x=6..16, y=546..554`. This stays clear of both the absolute display edge, where
-MuMu can discard a tap, and the expanded compact Marching panel behind the handle on World. A
-trigger tap is allowed only while a Home or World anchor is present.
-After the initial 400 ms settle, the navigator polls fresh frames for up to
+MuMu can discard a tap. An expanded World Marching panel can cover that area with
+Add March Queue or a march row. On a verified World frame, detect the expanded
+panel's downward caret in `(5,210)`–`(45,265)`, tap only that detected header
+control once, then require two consecutive fresh observations showing a clear
+root screen or an already-open sidebar. Neither a missing World anchor nor an
+unconfirmed collapse permits a trigger tap. No march recall, queue upgrade or
+deployment control is used. A panel that reappears after the one collapse attempt
+ends navigation conservatively.
+
+A trigger tap is allowed only while a Home or World anchor is present and the
+detected march panel has been cleared. After the initial two-second settle, the navigator polls fresh frames for up to
 roughly two seconds because live logs show that a successful tap can temporarily classify as
 closed or unknown. If no section appears and a fresh Home or World anchor still proves the root
 screen, the trigger is retried once; the second attempt is terminal. Section changes use the

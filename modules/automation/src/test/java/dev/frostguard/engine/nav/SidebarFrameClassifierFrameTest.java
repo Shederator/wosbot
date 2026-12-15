@@ -8,6 +8,7 @@ import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Optional;
 
 import javax.imageio.ImageIO;
 
@@ -18,6 +19,7 @@ import dev.frostguard.api.domain.AreaData;
 class SidebarFrameClassifierFrameTest {
 
     private static final String ROOT = "/navigation/sidebar-update-20260817/";
+    private static final String DAYLIGHT = "/navigation/sidebar-daylight-20261211/";
 
     @Test
     void detectsSelectedSectionAcrossAllSuppliedPostUpdateFrames() throws IOException {
@@ -26,6 +28,36 @@ class SidebarFrameClassifierFrameTest {
         assertEquals(SidebarSection.DAILY, selected("daily-top.png"));
         assertEquals(SidebarSection.DAILY, selected("daily-middle.png"));
         assertEquals(SidebarSection.DAILY, selected("daily-bottom.png"));
+    }
+
+    @Test
+    void snowyDaylightWorldWithClosedSidebarIsNotClassifiedAsAnOpenTab() throws IOException {
+        assertTrue(classify(DAYLIGHT + "daylight-expanded-closed.png").isEmpty());
+        assertTrue(classify(DAYLIGHT + "daylight-collapsed-closed.png").isEmpty());
+    }
+
+    @Test
+    void detectsDailyOnASidebarOpenedOverASnowyDaylightWorld() throws IOException {
+        assertEquals(Optional.of(SidebarSection.DAILY), classify(DAYLIGHT + "daylight-daily-open.png"));
+    }
+
+    @Test
+    void rejectsWhiteTabSamplesEvenWithAVisibleAnchor() {
+        BufferedImage frame = new BufferedImage(720, 1280, BufferedImage.TYPE_INT_RGB);
+        Graphics2D graphics = frame.createGraphics();
+        try {
+            graphics.setColor(Color.WHITE);
+            fill(graphics, CommonGameAreas.LEFT_MENU_CLOSE);
+            graphics.setColor(new Color(211, 218, 240));
+            fill(graphics, CommonGameAreas.sidebarTabSample(SidebarSection.DAILY));
+            graphics.setColor(new Color(111, 120, 135));
+            fill(graphics, CommonGameAreas.sidebarTabSample(SidebarSection.CITY));
+            fill(graphics, CommonGameAreas.sidebarTabSample(SidebarSection.WILDERNESS));
+        } finally {
+            graphics.dispose();
+        }
+
+        assertTrue(SidebarFrameClassifier.selectedSection(frame).isEmpty());
     }
 
     @Test
@@ -52,11 +84,15 @@ class SidebarFrameClassifierFrameTest {
     }
 
     private SidebarSection selected(String name) throws IOException {
-        try (InputStream stream = getClass().getResourceAsStream(ROOT + name)) {
+        return classify(ROOT + name).orElseThrow();
+    }
+
+    private Optional<SidebarSection> classify(String resource) throws IOException {
+        try (InputStream stream = getClass().getResourceAsStream(resource)) {
             if (stream == null) {
-                throw new IOException("Missing sidebar frame: " + name);
+                throw new IOException("Missing sidebar frame: " + resource);
             }
-            return SidebarFrameClassifier.selectedSection(ImageIO.read(stream)).orElseThrow();
+            return SidebarFrameClassifier.selectedSection(ImageIO.read(stream));
         }
     }
 

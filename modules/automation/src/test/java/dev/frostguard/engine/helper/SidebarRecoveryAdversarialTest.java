@@ -14,17 +14,16 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 import dev.frostguard.api.domain.AccountDescriptor;
-import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.emulator.EmulatorController;
 import dev.frostguard.engine.emulator.EmulatorInstance;
 import dev.frostguard.engine.input.TapInteractionService;
-import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.engine.nav.SidebarDestination;
 import dev.frostguard.engine.nav.SidebarRowLookup;
 import dev.frostguard.engine.nav.SidebarSection;
+import dev.frostguard.engine.nav.SidebarTestFrames;
 
 class SidebarRecoveryAdversarialTest {
 
@@ -37,27 +36,15 @@ class SidebarRecoveryAdversarialTest {
     private static RawImageData frame(boolean daily) {
         byte[] pixels = new byte[720 * 1280 * 4];
         if (daily) {
-            paint(pixels, CommonGameAreas.LEFT_MENU_CLOSE, 255);
-            paint(pixels, CommonGameAreas.sidebarTabSample(SidebarSection.DAILY), 170);
+            SidebarTestFrames.paintOpenSidebar(pixels, 720, SidebarSection.DAILY);
         }
         return RawImageData.capture(pixels, 720, 1280, 4);
     }
 
     private static RawImageData sectionFrame(SidebarSection section) {
         byte[] pixels = new byte[720 * 1280 * 4];
-        paint(pixels, CommonGameAreas.LEFT_MENU_CLOSE, 255);
-        paint(pixels, CommonGameAreas.sidebarTabSample(section), 170);
+        SidebarTestFrames.paintOpenSidebar(pixels, 720, section);
         return RawImageData.capture(pixels, 720, 1280, 4);
-    }
-
-    private static void paint(byte[] pixels, AreaData area, int value) {
-        for (int y = area.topLeft().getY(); y <= area.bottomRight().getY(); y++) {
-            for (int x = area.topLeft().getX(); x <= area.bottomRight().getX(); x++) {
-                for (int channel = 0; channel < 3; channel++) {
-                    pixels[(y * 720 + x) * 4 + channel] = (byte) value;
-                }
-            }
-        }
     }
 
     private static class Backend extends EmulatorInstance {
