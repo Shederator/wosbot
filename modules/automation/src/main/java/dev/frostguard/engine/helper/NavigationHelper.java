@@ -646,6 +646,7 @@ public class NavigationHelper {
             case ALLIANCE_CHAMPIONSHIP -> TemplatesEnum.ALLIANCE_CHAMPIONSHIP_TAB;
             case ALLIANCE_MOBILIZATION -> TemplatesEnum.ALLIANCE_MOBILIZATION_TAB;
             case TUNDRA_TRUCK -> TemplatesEnum.TUNDRA_TRUCK_TAB;
+            case CASTLE_BATTLE -> TemplatesEnum.EVENTS_CASTLE_BATTLE_TAB;
         };
 
         // The horizontal event strip continues moving after the swipe gesture returns. Searching during
@@ -670,6 +671,12 @@ public class NavigationHelper {
             broadcastDebug("Trying unselected mobilization tab");
             tab = searcher.locatePattern(TemplatesEnum.ALLIANCE_MOBILIZATION_UNSELECTED_TAB,
                     SearchConfigConstants.DEFAULT_SINGLE);
+        }
+
+        // A selected Castle Battle tab drops its label and shows a larger icon on a white tab.
+        if (!tab.isFound() && event == EventMenu.CASTLE_BATTLE) {
+            broadcastDebug("Trying selected Castle Battle tab");
+            tab = locateEventTab(TemplatesEnum.EVENTS_CASTLE_BATTLE_TAB_SELECTED);
         }
 
         if (!tab.isFound()) {
@@ -791,7 +798,7 @@ public class NavigationHelper {
 
     private enum ScreenState { HOME, WORLD, RECONNECT, UNKNOWN }
     public enum AllianceMenu { WAR, CHESTS, TERRITORY, SHOP, TECH, HELP, TRIUMPH }
-    public enum EventMenu { HERO_MISSION, MERCENARY, ALLIANCE_CHAMPIONSHIP, ALLIANCE_MOBILIZATION, TUNDRA_TRUCK }
+    public enum EventMenu { HERO_MISSION, MERCENARY, ALLIANCE_CHAMPIONSHIP, ALLIANCE_MOBILIZATION, TUNDRA_TRUCK, CASTLE_BATTLE }
     public enum DealsTarget { BANK, JOURNEY_OF_LIGHT }
     public enum BuildingDestination {
         BAKERY("Bakery", CommonGameAreas.SURVIVOR_STATUS_BAKERY_ENTRY,
