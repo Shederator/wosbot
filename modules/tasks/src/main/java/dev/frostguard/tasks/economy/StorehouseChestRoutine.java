@@ -189,7 +189,7 @@ public class StorehouseChestRoutine extends DelayedTask {
         return false;
     }
 
-    private final class StorehouseActions implements StorehouseVisitFlow.Actions<StorehouseBubbleDetector.Candidate> {
+    final class StorehouseActions implements StorehouseVisitFlow.Actions<StorehouseBubbleDetector.Candidate> {
 
         @Override
         public StorehouseVisitFlow.Observation<StorehouseBubbleDetector.Candidate> findChest() {
@@ -229,7 +229,7 @@ public class StorehouseChestRoutine extends DelayedTask {
                     CHEST_REWARD_APPEAR_TIMEOUT,
                     CHEST_REWARD_CLOSE_TIMEOUT,
                     CHEST_REWARD_MAX_CLOSE_TAPS,
-                    System::nanoTime);
+                    StorehouseChestRoutine.this::currentNanoTime);
             if (overlay != StorehouseChestRewardFlow.Outcome.CLOSED) {
                 logWarning("Chest reward overlay outcome: " + overlay
                         + "; collection is confirmed only by the bubble check.");
@@ -301,7 +301,7 @@ public class StorehouseChestRoutine extends DelayedTask {
                 : StorehouseVisitFlow.CollectionState.UNCONFIRMED;
     }
 
-    private StorehouseVisitFlow.Observation<StorehouseBubbleDetector.Candidate> observeBubble(
+    StorehouseVisitFlow.Observation<StorehouseBubbleDetector.Candidate> observeBubble(
             StorehouseBubbleDetector.Kind kind, AreaData area) {
         ImageSearchResultData cityAnchor = templateSearchHelper.locatePattern(
                 TemplatesEnum.GAME_HOME_FURNACE, SearchConfigConstants.DEFAULT_SINGLE);
@@ -391,7 +391,7 @@ public class StorehouseChestRoutine extends DelayedTask {
         return null;
     }
 
-    private ImageSearchResultData locateDialogTemplate(
+    ImageSearchResultData locateDialogTemplate(
             TemplatesEnum template, AreaData area, int threshold) {
         return templateSearchHelper.locatePattern(template, SearchConfig.builder()
                 .withArea(area)
@@ -454,10 +454,15 @@ public class StorehouseChestRoutine extends DelayedTask {
                 text -> text);
     }
 
-    private void captureInterfaceFailure(String situation) {
+    void captureInterfaceFailure(String situation) {
         String snapshot = TaskDiagnosticSnapshots.capture(
                 emuManager, EMULATOR_NUMBER, "storehousechest", situation);
         logWarning("Storehouse interface outcome uncertain; diagnostic snapshot: " + snapshot);
+    }
+
+    /** Clock for the overlay timeouts; tests replace it with simulated time. */
+    long currentNanoTime() {
+        return System.nanoTime();
     }
 
     private void setVisitState(StorehouseVisitFlow.VisitState next, String reason) {
@@ -476,7 +481,7 @@ public class StorehouseChestRoutine extends DelayedTask {
         }
     }
 
-    private AreaData expandedArea(AreaData area, int margin) {
+    AreaData expandedArea(AreaData area, int margin) {
         RawImageData raw = emuManager.captureScreen(EMULATOR_NUMBER);
         BufferedImage frame = ImageConverter.toBufferedImage(raw);
         int left = Math.max(0, area.topLeft().getX() - margin);
