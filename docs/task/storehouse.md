@@ -25,13 +25,17 @@ tapping. Never clear this popup with a neutral coordinate tap: that region
 overlaps the stamina tile and can open the tooltip again. Saved-frame coverage
 is in `StorehouseStaminaClaimFrameTest`.
 
-After claiming a chest, dismiss its reward overlay with exactly one randomized
-tap in the neutral blue ground to its right: `(565,530)` through `(715,705)` on
-the 720×1280 annotated frame. This area must remain clear of buildings. Do not
-repeat the tap at the left edge: the overlay may already have closed, making a
-second tap act on the restored city. Keep the existing settle wait, city-anchor
-check, and bubble-disappearance confirmation; the tap alone is not collection
-evidence.
+After claiming a chest, wait until the reward overlay's `Next Chest Ready In:`
+caption (`STOREHOUSE_CHEST_REWARD_NEXT_CHEST`, area `(200,1040)`-`(520,1110)`)
+is visible, then dismiss it with a randomized tap in the neutral blue ground to
+its right: `(565,530)` through `(715,705)` on the 720×1280 annotated frame. This
+area must remain clear of buildings. The overlay animates in and ignores an
+early tap; live frames from 2026-12-05 show the old fixed 500 ms tap leaving it
+open on about half of the visits. Send a second close tap only when a fresh
+frame still shows the caption after a 1.5 s close window; never tap when the
+overlay was not seen, because the tap would land on the city. Keep the settle
+wait, city-anchor check, and bubble-disappearance confirmation; the overlay
+outcome alone is not collection evidence.
 
 ## Visit flow and scheduling
 
