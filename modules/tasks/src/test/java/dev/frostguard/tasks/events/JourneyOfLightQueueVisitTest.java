@@ -80,6 +80,49 @@ class JourneyOfLightQueueVisitTest {
         assertEquals(NOW.plusMinutes(5).plusHours(7).plusMinutes(59).plusSeconds(55), routine.last());
     }
 
+    @Test
+    void detectsClaimableChestClaimsAndSchedulesReplacementTimer() throws Exception {
+        var routine = new FrameRoutine(workspace);
+        routine.frame = frame(true, false);
+        routine.scanAndScheduleQueues();
+        routine.clock = NOW.plusMinutes(5);
+        routine.frame = claimableFrame();
+        routine.afterClaim = frame(true, false);
+        routine.claimCompletedExpeditions();
+        assertEquals(1, routine.claimTaps);
+        routine.scanAndScheduleQueues();
+        routine.frame = frame(true, true);
+        routine.clock = NOW.plusMinutes(10);
+        routine.scanAndScheduleQueues();
+        assertEquals(NOW.plusMinutes(5).plusHours(7).plusMinutes(59).plusSeconds(55), routine.last());
+    }
+
+    @Test
+    void detectedChestDiscardsOldDeadlineWhenReplacementIsUnreadable() throws Exception {
+        var routine = new FrameRoutine(workspace);
+        routine.frame = frame(true, false);
+        routine.scanAndScheduleQueues();
+        routine.clock = NOW.plusMinutes(5);
+        routine.frame = claimableFrame();
+        routine.afterClaim = frame(true, true);
+        routine.claimCompletedExpeditions();
+        routine.scanAndScheduleQueues();
+        routine.clock = NOW.plusMinutes(10);
+        routine.scanAndScheduleQueues();
+        assertEquals(NOW.plusDays(1), routine.last());
+    }
+
+    private static RawImageData claimableFrame() throws Exception {
+        BufferedImage image = ImageIO.read(Objects.requireNonNull(JourneyOfLightQueueVisitTest.class.getResource("/journey-of-light/claimable-redacted.png")));
+        byte[] pixels = new byte[image.getWidth() * image.getHeight() * 4];
+        for (int y = 0; y < image.getHeight(); y++) for (int x = 0; x < image.getWidth(); x++) {
+            int rgb = image.getRGB(x, y), i = (y * image.getWidth() + x) * 4;
+            pixels[i] = (byte) (rgb >> 16); pixels[i + 1] = (byte) (rgb >> 8);
+            pixels[i + 2] = (byte) rgb; pixels[i + 3] = (byte) 255;
+        }
+        return RawImageData.capture(pixels, image.getWidth(), image.getHeight(), 32);
+    }
+
     private static RawImageData replacementFrame() throws Exception {
         RawImageData raw = frame(false, true);
         RawImageData source = frame(false, false);
@@ -120,6 +163,8 @@ class JourneyOfLightQueueVisitTest {
         final List<String> warnings = new ArrayList<>();
         LocalDateTime clock = NOW;
         RawImageData frame;
+        RawImageData afterClaim;
+        int claimTaps;
         FrameRoutine(Path workspace) {
             super(new AccountDescriptor(1L, "Test", "1", true, 1L, 30L), TpDailyTaskEnum.EVENT_JOURNEY_OF_LIGHT);
             this.workspace = workspace;
@@ -132,6 +177,10 @@ class JourneyOfLightQueueVisitTest {
         @Override LocalDateTime dailyReset() { return NOW.plusDays(1); }
         @Override RawImageData captureQueueFrame() { assertFalse(frame.isValid()); return frame; }
         @Override DiagnosticSnapshotStore diagnosticSnapshotStore() { return new DiagnosticSnapshotStore(workspace); }
+        @Override public void tapInside(dev.frostguard.api.domain.PointData a, dev.frostguard.api.domain.PointData b, int count, int delay) {
+            claimTaps++;
+            frame = afterClaim;
+        }
         @Override public void reschedule(LocalDateTime time) { scheduled.add(time); }
         @Override public void logWarning(String message) { warnings.add(message); }
         @Override public void logInfo(String message) { }

@@ -67,12 +67,7 @@ public class JourneyofLightRoutine extends DelayedTask {
             return;
         }
 
-        // A claimed reward replaces its expedition; do not retain its previous deadline.
-        for (int i = 0; i < EVENT_SLOTS.length; i++) {
-            String text = readStatusText(EVENT_SLOTS[i][0], EVENT_SLOTS[i][1], OcrSettingsData.forTextBlock());
-            invalidateClaimedSlot(i, text);
-        }
-        tapInside(new PointData(50, 1150), new PointData(290, 1230), 5, 200);
+        claimCompletedExpeditions();
 
         scanAndScheduleQueues();
 
@@ -82,6 +77,19 @@ public class JourneyofLightRoutine extends DelayedTask {
             sleepTask(500);
             pressBack();
         }
+    }
+
+    void claimCompletedExpeditions() {
+        // A claimed reward replaces its expedition; do not retain its previous deadline.
+        for (int i = 0; i < EVENT_SLOTS.length; i++) {
+            PointData left = EVENT_SLOTS[i][0];
+            PointData right = EVENT_SLOTS[i][1];
+            String text = readStatusText(new PointData(left.getX() + 14, 1078),
+                    new PointData(right.getX() - 5, 1115), OcrSettingsData.forTextBlock());
+            invalidateClaimedSlot(i, text);
+        }
+        tapInside(new PointData(50, 1150), new PointData(290, 1230), 5, 200);
+
     }
 
     void invalidateClaimedSlot(int index, String text) {
