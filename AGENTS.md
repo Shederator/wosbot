@@ -98,6 +98,11 @@ State the evidence level whenever reporting a behavioral fix:
 - live account-log confirmation;
 - plausible but still unverified.
 
+When reviewing OCR behavior and a saved-frame OCR check is needed, use the
+[OCR diagnostic](tools/ocr-diagnostic/README.md) to compare relevant layouts.
+Its output supplements behavioral tests and live evidence; it does not replace
+them. Redact account-identifying information before sharing captures or output.
+
 Vision, OCR, and pattern changes should normally have saved-frame coverage and
 live-log confirmation before merge readiness. Missing evidence must remain
 explicit in the handoff or pull request.

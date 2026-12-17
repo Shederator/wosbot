@@ -55,6 +55,12 @@ module tests; use `./mvnw package` for changes spanning modules or packaging.
 Do not use `clean` for ordinary iteration unless you need to remove existing
 generated output. Generated `target/` directories must not be committed.
 
+## OCR review diagnostics
+
+Use the [OCR diagnostic](../tools/ocr-diagnostic/README.md) when a review
+needs to compare OCR layouts on a saved frame. It exercises the application
+OCR pipeline, but does not replace behavioral tests or live validation.
+
 ## Run from source
 
 `./mvnw javafx:run` is the normal development start command. It avoids locating
