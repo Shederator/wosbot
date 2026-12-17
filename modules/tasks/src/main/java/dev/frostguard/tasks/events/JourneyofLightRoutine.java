@@ -9,6 +9,8 @@ import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.OcrSettingsData;
+import dev.frostguard.api.domain.RawImageData;
+import dev.frostguard.engine.diagnostics.DiagnosticSnapshotStore;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.nav.SearchConfigConstants;
 import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
@@ -36,7 +38,7 @@ public class JourneyofLightRoutine extends DelayedTask {
     private int incompleteQueueAttempts;
     private final LocalDateTime[] knownQueueEnds = new LocalDateTime[4];
 
-    private ResilientOcrExecutor<LocalDateTime> textHelper;
+    ResilientOcrExecutor<LocalDateTime> textHelper;
 
     public JourneyofLightRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
         super(profile, tpTask);
@@ -68,10 +70,30 @@ public class JourneyofLightRoutine extends DelayedTask {
         // A claimed reward replaces its expedition; do not retain its previous deadline.
         for (int i = 0; i < EVENT_SLOTS.length; i++) {
             String text = readStatusText(EVENT_SLOTS[i][0], EVENT_SLOTS[i][1], OcrSettingsData.forTextBlock());
-            if (text.toLowerCase(Locale.ROOT).contains("claim")) knownQueueEnds[i] = null;
+            invalidateClaimedSlot(i, text);
         }
         tapInside(new PointData(50, 1150), new PointData(290, 1230), 5, 200);
 
+        scanAndScheduleQueues();
+
+        sleepTask(200);
+        checkAndClaimFreeWatches();
+        for (int i = 0; i < 3; i++) {
+            sleepTask(500);
+            pressBack();
+        }
+    }
+
+    void invalidateClaimedSlot(int index, String text) {
+        if (classifySlot(text) == SlotState.CLAIMABLE) knownQueueEnds[index] = null;
+    }
+
+    LocalDateTime now() { return LocalDateTime.now(); }
+    LocalDateTime dailyReset() { return GameTimeUtils.dailyResetTime(); }
+    RawImageData captureQueueFrame() { return emuManager.captureScreen(EMULATOR_NUMBER); }
+    DiagnosticSnapshotStore diagnosticSnapshotStore() { return DiagnosticSnapshotStore.forCurrentWorkspace(); }
+
+    void scanAndScheduleQueues() {
         // fetch remaining time for all 4
         List<LocalDateTime> queueTimes = new ArrayList<>();
 
@@ -103,7 +125,7 @@ public class JourneyofLightRoutine extends DelayedTask {
             } else {
                 LocalDateTime end = textHelper.attemptRecognition(queue[0], queue[1], 3, 200L, configs,
                         GameTimeUtils::isAcceptedFormat,
-                        text -> LocalDateTime.now().plus(GameTimeUtils.parseDuration(text)));
+                        text -> now().plus(GameTimeUtils.parseDuration(text)));
                 if (end == null) {
                     incomplete = true;
                     logDebug("Journey of Light queue " + (queueIndex + 1) + " timer was unreadable.");
@@ -114,7 +136,7 @@ public class JourneyofLightRoutine extends DelayedTask {
                 }
             }
         }
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = now();
         for (int i = 0; i < knownQueueEnds.length; i++) {
             if (knownQueueEnds[i] != null && !knownQueueEnds[i].isAfter(now)) knownQueueEnds[i] = null;
             queueTimes.add(knownQueueEnds[i]);
@@ -124,12 +146,12 @@ public class JourneyofLightRoutine extends DelayedTask {
         LocalDateTime next;
         if (incomplete || earliest == null) {
             incompleteQueueAttempts++;
-            next = incompleteQueueNext(now, earliest, GameTimeUtils.dailyResetTime(), incompleteQueueAttempts);
+            next = incompleteQueueNext(now, earliest, dailyReset(), incompleteQueueAttempts);
             if (incompleteQueueAttempts >= 3) {
                 incompleteQueueAttempts = 0;
                 java.util.Arrays.fill(knownQueueEnds, null);
             }
-            String snapshot = TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "journeyoflight", "queue-timer");
+            String snapshot = TaskDiagnosticSnapshots.capture(this::captureQueueFrame, "journeyoflight", "queue-timer", diagnosticSnapshotStore());
             logWarning("Journey of Light queue scan incomplete; available=" + available + "; next check "
                     + next.format(DATETIME_FORMATTER) + "; " + snapshot + ".");
         } else {
@@ -141,12 +163,6 @@ public class JourneyofLightRoutine extends DelayedTask {
         }
         reschedule(next);
 
-        sleepTask(200);
-        checkAndClaimFreeWatches();
-        for (int i = 0; i < 3; i++) {
-            sleepTask(500);
-            pressBack();
-        }
     }
 
     private JourneyOfLightEventStatus readEventStatus() {
