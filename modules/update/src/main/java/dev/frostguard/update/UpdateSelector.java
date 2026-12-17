@@ -27,6 +27,11 @@ public final class UpdateSelector {
         }
         UpdateArtifact artifact = manifest.artifacts().get(running.platform().key());
         if (artifact == null) {
+            if (running.platform().operatingSystem() == UpdatePlatform.OperatingSystem.MACOS
+                    && running.platform().architecture() == UpdatePlatform.Architecture.ARM64
+                    && manifest.artifacts().containsKey("windows-x64")) {
+                throw new UpdatePendingException(release.toString());
+            }
             throw new UpdateException("Manifest has no artifact for " + running.platform().key());
         }
         UpdatePlatform artifactPlatform = new UpdatePlatform(
