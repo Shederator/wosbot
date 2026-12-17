@@ -116,24 +116,24 @@ public class JourneyofLightRoutine extends DelayedTask {
     }
 
     private JourneyOfLightEventStatus readEventStatus() {
-        String statusText = readNonBlankText(EVENT_STATUS_TOP_LEFT, EVENT_STATUS_BOTTOM_RIGHT);
+        String statusText = readNonBlankText(EVENT_STATUS_TOP_LEFT, EVENT_STATUS_BOTTOM_RIGHT, OcrSettingsData.forTextBlock());
         JourneyOfLightEventStatus status = JourneyOfLightEventStatus.classify(statusText, null);
         if (status == JourneyOfLightEventStatus.ENDED) {
             return status;
         }
 
-        String queueText = readNonBlankText(EVENT_QUEUES_TOP_LEFT, EVENT_QUEUES_BOTTOM_RIGHT);
+        String queueText = readNonBlankText(EVENT_QUEUES_TOP_LEFT, EVENT_QUEUES_BOTTOM_RIGHT, OcrSettingsData.forTextBlock());
         return JourneyOfLightEventStatus.classify(statusText, queueText);
     }
 
-    private String readNonBlankText(PointData topLeft, PointData bottomRight) {
+    private String readNonBlankText(PointData topLeft, PointData bottomRight, OcrSettingsData settings) {
         for (int attempt = 0; attempt < EVENT_STATUS_ATTEMPTS; attempt++) {
             String text = stringHelper.attemptRecognition(
                     topLeft,
                     bottomRight,
                     1,
                     EVENT_STATUS_RETRY_DELAY_MS,
-                    null,
+                    settings,
                     value -> value != null && !value.isBlank(),
                     String::trim);
             if (text != null && !text.isBlank()) {
