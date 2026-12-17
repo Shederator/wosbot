@@ -41,6 +41,28 @@ class JourneyOfLightOcrFrameTest {
         assertEquals(JourneyOfLightEventStatus.ACTIVE, readStatus.invoke(routine));
     }
 
+    @Test
+    void readsSecondQueueTimerFromWiderCrop() throws Exception {
+        var image = ImageIO.read(Objects.requireNonNull(getClass().getResource("/journey-of-light/timers-redacted.png")));
+        byte[] pixels = new byte[image.getWidth() * image.getHeight() * 4];
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                int rgb = image.getRGB(x, y), offset = (y * image.getWidth() + x) * 4;
+                pixels[offset] = (byte) (rgb >> 16);
+                pixels[offset + 1] = (byte) (rgb >> 8);
+                pixels[offset + 2] = (byte) rgb;
+                pixels[offset + 3] = (byte) 255;
+            }
+        }
+        var frame = RawImageData.capture(pixels, image.getWidth(), image.getHeight(), 32);
+        var settings = dev.frostguard.api.domain.OcrSettingsData.assembler()
+                .textLayout(dev.frostguard.api.domain.OcrSettingsData.TextLayout.SINGLE_LINE)
+                .charWhitelist("0123456789:").build();
+        assertEquals("07:59:55", OcrEngine.recognizeText(frame,
+                new dev.frostguard.api.domain.PointData(230, 1034),
+                new dev.frostguard.api.domain.PointData(342, 1061), settings));
+    }
+
     private static class FrameRoutine extends JourneyofLightRoutine {
         FrameRoutine(RawImageData frame) {
             super(new AccountDescriptor(1L, "Test", "1", true, 1L, 30L), TpDailyTaskEnum.EVENT_JOURNEY_OF_LIGHT);

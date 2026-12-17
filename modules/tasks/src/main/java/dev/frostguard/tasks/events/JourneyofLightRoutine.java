@@ -16,6 +16,7 @@ import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class JourneyofLightRoutine extends DelayedTask {
 
@@ -23,9 +24,17 @@ public class JourneyofLightRoutine extends DelayedTask {
     private static final PointData EVENT_STATUS_BOTTOM_RIGHT = new PointData(685, 405);
     private static final PointData EVENT_QUEUES_TOP_LEFT = new PointData(200, 1025);
     private static final PointData EVENT_QUEUES_BOTTOM_RIGHT = new PointData(690, 1100);
+    private static final PointData[][] EVENT_SLOTS = {
+            {new PointData(38, 1025), new PointData(192, 1115)},
+            {new PointData(201, 1025), new PointData(355, 1115)},
+            {new PointData(364, 1025), new PointData(518, 1115)},
+            {new PointData(528, 1025), new PointData(681, 1115)}
+    };
     private static final int EVENT_STATUS_ATTEMPTS = 3;
     private static final long EVENT_STATUS_RETRY_DELAY_MS = 250L;
     private int consecutiveNavigationFailures;
+    private int incompleteQueueAttempts;
+    private final LocalDateTime[] knownQueueEnds = new LocalDateTime[4];
 
     private ResilientOcrExecutor<LocalDateTime> textHelper;
 
@@ -56,17 +65,21 @@ public class JourneyofLightRoutine extends DelayedTask {
             return;
         }
 
-        // Do the actual JOL things
+        // A claimed reward replaces its expedition; do not retain its previous deadline.
+        for (int i = 0; i < EVENT_SLOTS.length; i++) {
+            String text = readStatusText(EVENT_SLOTS[i][0], EVENT_SLOTS[i][1], OcrSettingsData.forTextBlock());
+            if (text.toLowerCase(Locale.ROOT).contains("claim")) knownQueueEnds[i] = null;
+        }
         tapInside(new PointData(50, 1150), new PointData(290, 1230), 5, 200);
 
         // fetch remaining time for all 4
         List<LocalDateTime> queueTimes = new ArrayList<>();
 
         PointData[][] queues = {
-                { new PointData(62, 1036), new PointData(166, 1058) },
-                { new PointData(234, 1036), new PointData(338, 1058) },
-                { new PointData(397, 1036), new PointData(501, 1058) },
-                { new PointData(560, 1036), new PointData(664, 1058) },
+                { new PointData(58, 1034), new PointData(170, 1061) },
+                { new PointData(230, 1034), new PointData(342, 1061) },
+                { new PointData(393, 1034), new PointData(505, 1061) },
+                { new PointData(556, 1034), new PointData(668, 1061) },
         };
 
         OcrSettingsData configs = OcrSettingsData.assembler()
@@ -75,37 +88,58 @@ public class JourneyofLightRoutine extends DelayedTask {
                 .charWhitelist("0123456789:")
                 .build();
 
+        boolean incomplete = false;
+        int available = 0;
         for (int queueIndex = 0; queueIndex < queues.length; queueIndex++) {
             PointData[] queue = queues[queueIndex];
-            LocalDateTime nextQueueTime = textHelper.attemptRecognition(
-                    queue[0],
-                    queue[1],
-                    3,
-                    200L,
-                    configs,
-                    GameTimeUtils::isAcceptedFormat,
-                    text -> LocalDateTime.now().plus(GameTimeUtils.parseDuration(text)));
-
-            if (nextQueueTime == null) {
-                logDebug("Journey of Light queue " + (queueIndex + 1) + " timer was unreadable.");
-                queueTimes.add(null);
-                continue;
+            String slotText = readStatusText(EVENT_SLOTS[queueIndex][0], EVENT_SLOTS[queueIndex][1], OcrSettingsData.forTextBlock())
+                    .toLowerCase(Locale.ROOT);
+            if (classifySlot(slotText) == SlotState.AVAILABLE) {
+                knownQueueEnds[queueIndex] = null;
+                available++;
+            } else if (classifySlot(slotText) == SlotState.CLAIMABLE) {
+                knownQueueEnds[queueIndex] = null;
+                incomplete = true;
+            } else {
+                LocalDateTime end = textHelper.attemptRecognition(queue[0], queue[1], 3, 200L, configs,
+                        GameTimeUtils::isAcceptedFormat,
+                        text -> LocalDateTime.now().plus(GameTimeUtils.parseDuration(text)));
+                if (end == null) {
+                    incomplete = true;
+                    logDebug("Journey of Light queue " + (queueIndex + 1) + " timer was unreadable.");
+                } else {
+                    knownQueueEnds[queueIndex] = end;
+                    logInfo("Journey of Light queue " + (queueIndex + 1) + " completes in "
+                            + GameTimeUtils.formatCountdown(end));
+                }
             }
-
-            queueTimes.add(nextQueueTime);
-            logInfo("Journey of Light queue " + (queueIndex + 1) + " completes in "
-                    + GameTimeUtils.formatCountdown(nextQueueTime));
         }
-        QueueSchedule queueSchedule = resolveQueueSchedule(LocalDateTime.now(), queueTimes);
-        if (queueSchedule.incomplete()) {
-            String snapshot = TaskDiagnosticSnapshots.capture(
-                    emuManager, EMULATOR_NUMBER, "journeyoflight", "queue-timer");
-            logWarning("Journey of Light queue scan was incomplete; retrying at "
-                    + queueSchedule.nextCheck().format(DATETIME_FORMATTER) + "; " + snapshot + ".");
-            reschedule(queueSchedule.nextCheck());
+        LocalDateTime now = LocalDateTime.now();
+        for (int i = 0; i < knownQueueEnds.length; i++) {
+            if (knownQueueEnds[i] != null && !knownQueueEnds[i].isAfter(now)) knownQueueEnds[i] = null;
+            queueTimes.add(knownQueueEnds[i]);
+        }
+        LocalDateTime earliest = queueTimes.stream().filter(java.util.Objects::nonNull)
+                .min(LocalDateTime::compareTo).orElse(null);
+        LocalDateTime next;
+        if (incomplete || earliest == null) {
+            incompleteQueueAttempts++;
+            next = incompleteQueueNext(now, earliest, GameTimeUtils.dailyResetTime(), incompleteQueueAttempts);
+            if (incompleteQueueAttempts >= 3) {
+                incompleteQueueAttempts = 0;
+                java.util.Arrays.fill(knownQueueEnds, null);
+            }
+            String snapshot = TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "journeyoflight", "queue-timer");
+            logWarning("Journey of Light queue scan incomplete; available=" + available + "; next check "
+                    + next.format(DATETIME_FORMATTER) + "; " + snapshot + ".");
         } else {
-            reschedule(queueSchedule.nextCheck());
+            incompleteQueueAttempts = 0;
+            next = earliest;
+            java.util.Arrays.fill(knownQueueEnds, null);
+            logInfo("Journey of Light queue scan complete; available=" + available + "; next check "
+                    + next.format(DATETIME_FORMATTER) + ".");
         }
+        reschedule(next);
 
         sleepTask(200);
         checkAndClaimFreeWatches();
@@ -118,20 +152,14 @@ public class JourneyofLightRoutine extends DelayedTask {
     private JourneyOfLightEventStatus readEventStatus() {
         OcrSettingsData settings = OcrSettingsData.forTextBlock();
         JourneyOfLightEventStatus status = JourneyOfLightEventStatus.UNKNOWN;
-        PointData[][] slots = {
-                {new PointData(38, 1025), new PointData(192, 1115)},
-                {new PointData(201, 1025), new PointData(355, 1115)},
-                {new PointData(364, 1025), new PointData(518, 1115)},
-                {new PointData(528, 1025), new PointData(681, 1115)}
-        };
         for (int attempt = 0; attempt < EVENT_STATUS_ATTEMPTS && status == JourneyOfLightEventStatus.UNKNOWN; attempt++) {
             String statusText = readStatusText(EVENT_STATUS_TOP_LEFT, EVENT_STATUS_BOTTOM_RIGHT, settings);
             status = JourneyOfLightEventStatus.classify(statusText, null);
             if (status == JourneyOfLightEventStatus.UNKNOWN) {
                 String queueText = readStatusText(EVENT_QUEUES_TOP_LEFT, EVENT_QUEUES_BOTTOM_RIGHT, settings);
                 status = JourneyOfLightEventStatus.classify(statusText, queueText);
-                for (int slot = 0; slot < slots.length && status == JourneyOfLightEventStatus.UNKNOWN; slot++) {
-                    String slotText = readStatusText(slots[slot][0], slots[slot][1], settings);
+                for (int slot = 0; slot < EVENT_SLOTS.length && status == JourneyOfLightEventStatus.UNKNOWN; slot++) {
+                    String slotText = readStatusText(EVENT_SLOTS[slot][0], EVENT_SLOTS[slot][1], settings);
                     if (JourneyOfLightEventStatus.classify(statusText, slotText) == JourneyOfLightEventStatus.ACTIVE) {
                         status = JourneyOfLightEventStatus.ACTIVE;
                     }
@@ -169,31 +197,20 @@ public class JourneyofLightRoutine extends DelayedTask {
         reschedule(retryAt);
     }
 
-    static QueueSchedule resolveQueueSchedule(LocalDateTime now, List<LocalDateTime> queueTimes) {
-        LocalDateTime earliest = null;
-        boolean incomplete = queueTimes == null || queueTimes.isEmpty();
-        if (queueTimes != null) {
-            for (LocalDateTime queueTime : queueTimes) {
-                if (queueTime == null) {
-                    incomplete = true;
-                } else if (earliest == null || queueTime.isBefore(earliest)) {
-                    earliest = queueTime;
-                }
-            }
-        }
+    enum SlotState { AVAILABLE, CLAIMABLE, UNKNOWN }
 
-        if (!incomplete && earliest != null) {
-            return new QueueSchedule(earliest, false);
-        }
-
-        LocalDateTime retryAt = now.plusMinutes(5);
-        if (earliest != null && earliest.isAfter(now) && earliest.isBefore(retryAt)) {
-            retryAt = earliest;
-        }
-        return new QueueSchedule(retryAt, true);
+    static SlotState classifySlot(String text) {
+        String normalized = text == null ? "" : text.toLowerCase(Locale.ROOT);
+        if (normalized.contains("employ") && normalized.contains("expedition")) return SlotState.AVAILABLE;
+        if (normalized.contains("claim")) return SlotState.CLAIMABLE;
+        return SlotState.UNKNOWN;
     }
 
-    record QueueSchedule(LocalDateTime nextCheck, boolean incomplete) {
+    static LocalDateTime incompleteQueueNext(LocalDateTime now, LocalDateTime earliest,
+            LocalDateTime reset, int attempts) {
+        if (attempts >= 3) return earliest != null && earliest.isAfter(now) ? earliest : reset;
+        LocalDateTime retry = now.plusMinutes(5);
+        return earliest != null && earliest.isAfter(now) && earliest.isBefore(retry) ? earliest : retry;
     }
 
     private void checkAndClaimFreeWatches() {
