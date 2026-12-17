@@ -14,7 +14,16 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class JourneyOfLightOcrFrameTest {
     @Test
     void recognizesActiveEventWithRunningAndAvailableExpeditions() throws Exception {
-        var image = ImageIO.read(Objects.requireNonNull(getClass().getResource("/journey-of-light/active-redacted.png")));
+        assertActive("active-redacted.png");
+    }
+
+    @Test
+    void recognizesActiveEventWithClaimableReward() throws Exception {
+        assertActive("claimable-redacted.png");
+    }
+
+    private void assertActive(String fixture) throws Exception {
+        var image = ImageIO.read(Objects.requireNonNull(getClass().getResource("/journey-of-light/" + fixture)));
         byte[] pixels = new byte[image.getWidth() * image.getHeight() * 4];
         for (int y = 0; y < image.getHeight(); y++) {
             for (int x = 0; x < image.getWidth(); x++) {

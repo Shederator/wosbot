@@ -116,34 +116,38 @@ public class JourneyofLightRoutine extends DelayedTask {
     }
 
     private JourneyOfLightEventStatus readEventStatus() {
-        String statusText = readNonBlankText(EVENT_STATUS_TOP_LEFT, EVENT_STATUS_BOTTOM_RIGHT, OcrSettingsData.forTextBlock());
-        JourneyOfLightEventStatus status = JourneyOfLightEventStatus.classify(statusText, null);
-        if (status == JourneyOfLightEventStatus.ENDED) {
-            return status;
-        }
-
-        String queueText = readNonBlankText(EVENT_QUEUES_TOP_LEFT, EVENT_QUEUES_BOTTOM_RIGHT, OcrSettingsData.forTextBlock());
-        return JourneyOfLightEventStatus.classify(statusText, queueText);
-    }
-
-    private String readNonBlankText(PointData topLeft, PointData bottomRight, OcrSettingsData settings) {
-        for (int attempt = 0; attempt < EVENT_STATUS_ATTEMPTS; attempt++) {
-            String text = stringHelper.attemptRecognition(
-                    topLeft,
-                    bottomRight,
-                    1,
-                    EVENT_STATUS_RETRY_DELAY_MS,
-                    settings,
-                    value -> value != null && !value.isBlank(),
-                    String::trim);
-            if (text != null && !text.isBlank()) {
-                return text;
+        OcrSettingsData settings = OcrSettingsData.forTextBlock();
+        JourneyOfLightEventStatus status = JourneyOfLightEventStatus.UNKNOWN;
+        PointData[][] slots = {
+                {new PointData(38, 1025), new PointData(192, 1115)},
+                {new PointData(201, 1025), new PointData(355, 1115)},
+                {new PointData(364, 1025), new PointData(518, 1115)},
+                {new PointData(528, 1025), new PointData(681, 1115)}
+        };
+        for (int attempt = 0; attempt < EVENT_STATUS_ATTEMPTS && status == JourneyOfLightEventStatus.UNKNOWN; attempt++) {
+            String statusText = readStatusText(EVENT_STATUS_TOP_LEFT, EVENT_STATUS_BOTTOM_RIGHT, settings);
+            status = JourneyOfLightEventStatus.classify(statusText, null);
+            if (status == JourneyOfLightEventStatus.UNKNOWN) {
+                String queueText = readStatusText(EVENT_QUEUES_TOP_LEFT, EVENT_QUEUES_BOTTOM_RIGHT, settings);
+                status = JourneyOfLightEventStatus.classify(statusText, queueText);
+                for (int slot = 0; slot < slots.length && status == JourneyOfLightEventStatus.UNKNOWN; slot++) {
+                    String slotText = readStatusText(slots[slot][0], slots[slot][1], settings);
+                    if (JourneyOfLightEventStatus.classify(statusText, slotText) == JourneyOfLightEventStatus.ACTIVE) {
+                        status = JourneyOfLightEventStatus.ACTIVE;
+                    }
+                }
             }
-            if (attempt + 1 < EVENT_STATUS_ATTEMPTS) {
+            if (status == JourneyOfLightEventStatus.UNKNOWN && attempt + 1 < EVENT_STATUS_ATTEMPTS) {
                 sleepTask(EVENT_STATUS_RETRY_DELAY_MS);
             }
         }
-        return "";
+        return status;
+    }
+
+    private String readStatusText(PointData topLeft, PointData bottomRight, OcrSettingsData settings) {
+        String text = stringHelper.attemptRecognition(topLeft, bottomRight, 1, EVENT_STATUS_RETRY_DELAY_MS,
+                settings, value -> value != null && !value.isBlank(), String::trim);
+        return text == null ? "" : text;
     }
 
     private void scheduleNavigationRetry(String reason, String type) {
