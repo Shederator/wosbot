@@ -45,6 +45,23 @@ class JourneyOfLightQueueVisitTest {
     }
 
     @Test
+    void realOrangeAndBlueAvailableSlotsScheduleEarliestTimer() throws Exception {
+        var image = ImageIO.read(Objects.requireNonNull(getClass().getResource("/journey-of-light/orange-slot-redacted.png")));
+        byte[] pixels = new byte[image.getWidth() * image.getHeight() * 4];
+        for (int y = 0; y < image.getHeight(); y++) for (int x = 0; x < image.getWidth(); x++) {
+            int rgb = image.getRGB(x, y), i = (y * image.getWidth() + x) * 4;
+            pixels[i] = (byte) (rgb >> 16); pixels[i + 1] = (byte) (rgb >> 8);
+            pixels[i + 2] = (byte) rgb; pixels[i + 3] = (byte) 255;
+        }
+        var routine = new FrameRoutine(workspace);
+        routine.frame = RawImageData.capture(pixels, image.getWidth(), image.getHeight(), 32);
+        routine.failOrangeBlockRead = true;
+        routine.scanAndScheduleQueues();
+        assertEquals(NOW.plusHours(5).plusMinutes(17).plusSeconds(36), routine.last());
+        assertTrue(routine.warnings.isEmpty());
+    }
+
+    @Test
     void availableSlotsAreNominalAndEarliestTimerWins() throws Exception {
         var routine = new FrameRoutine(workspace);
         routine.frame = frame(false, false);
@@ -165,10 +182,17 @@ class JourneyOfLightQueueVisitTest {
         RawImageData frame;
         RawImageData afterClaim;
         int claimTaps;
+        boolean failOrangeBlockRead;
         FrameRoutine(Path workspace) {
             super(new AccountDescriptor(1L, "Test", "1", true, 1L, 30L), TpDailyTaskEnum.EVENT_JOURNEY_OF_LIGHT);
             this.workspace = workspace;
-            var reader = (ResilientOcrExecutor.TextExtractor) (cfg, a, b) -> OcrEngine.recognizeText(frame, a, b, cfg);
+            var reader = (ResilientOcrExecutor.TextExtractor) (cfg, a, b) -> {
+                if (failOrangeBlockRead && a.getX() == 528
+                        && cfg.textLayout() == dev.frostguard.api.domain.OcrSettingsData.TextLayout.TEXT_BLOCK) {
+                    return "unreadable";
+                }
+                return OcrEngine.recognizeText(frame, a, b, cfg);
+            };
             stringHelper = new ResilientOcrExecutor<>(reader);
             textHelper = new ResilientOcrExecutor<>(reader);
         }

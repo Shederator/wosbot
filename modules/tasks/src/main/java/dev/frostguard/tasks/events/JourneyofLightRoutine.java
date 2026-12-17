@@ -124,10 +124,16 @@ public class JourneyofLightRoutine extends DelayedTask {
             PointData[] queue = queues[queueIndex];
             String slotText = readStatusText(EVENT_SLOTS[queueIndex][0], EVENT_SLOTS[queueIndex][1], OcrSettingsData.forTextBlock())
                     .toLowerCase(Locale.ROOT);
-            if (classifySlot(slotText) == SlotState.AVAILABLE) {
+            SlotState slotState = classifySlot(slotText);
+            if (slotState == SlotState.UNKNOWN) {
+                OcrSettingsData sparse = OcrSettingsData.assembler()
+                        .textLayout(OcrSettingsData.TextLayout.SPARSE).build();
+                slotState = classifySlot(readStatusText(EVENT_SLOTS[queueIndex][0], EVENT_SLOTS[queueIndex][1], sparse));
+            }
+            if (slotState == SlotState.AVAILABLE) {
                 knownQueueEnds[queueIndex] = null;
                 available++;
-            } else if (classifySlot(slotText) == SlotState.CLAIMABLE) {
+            } else if (slotState == SlotState.CLAIMABLE) {
                 knownQueueEnds[queueIndex] = null;
                 incomplete = true;
             } else {
