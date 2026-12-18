@@ -48,6 +48,26 @@ public class NavigationHelper {
                     .withArea(WORLD_INTEL_BUTTON_AREA)
                     .build();
 
+    private static final TemplateSearchHelper.SearchConfig ALLIANCE_MENU_ENTRY_SEARCH =
+            TemplateSearchHelper.SearchConfig.builder()
+                    .withMaxAttempts(3)
+                    .withDelay(200)
+                    .withThreshold(90)
+                    .withMinSearchMillis(3_000)
+                    .build();
+
+    /**
+     * The clouds between city and world have been seen lasting about four seconds. Back pressed
+     * during them is applied to the arriving scene, where it opens the quit-game dialog.
+     */
+    private static final TemplateSearchHelper.SearchConfig SCENE_ARRIVAL_SEARCH =
+            TemplateSearchHelper.SearchConfig.builder()
+                    .withMaxAttempts(2)
+                    .withDelay(300)
+                    .withThreshold(SearchConfigConstants.DEFAULT_SINGLE.getThreshold())
+                    .withMinSearchMillis(8_000)
+                    .build();
+
     private static final PointData EVENT_TAB_SEARCH_TOP_LEFT = new PointData(0, 80);
     private static final PointData EVENT_TAB_SEARCH_BOTTOM_RIGHT = new PointData(720, 210);
     private static final PointData EVENT_TAB_RESET_FROM = new PointData(80, 120);
@@ -73,6 +93,10 @@ public class NavigationHelper {
     private static final long CRYSTAL_LAB_CHECK_DELAY_MS = 500L;
     private static final long CRYSTAL_LAB_CITY_SETTLE_MS = 1_000L;
     private static final long BUILDING_NAVIGATION_SETTLE_MS = 500L;
+    private static final int FARM_ENTRY_CHECKS = 4;
+    private static final long ISLAND_DRAW_MS = 5_000L;
+    /** The Intel map has been seen taking about four seconds to replace the world map. */
+    private static final long INTEL_SCREEN_WAIT_MS = 6_000L;
 
     private final TemplateSearchHelper searcher;
     private final EmulatorController emu;
@@ -86,10 +110,17 @@ public class NavigationHelper {
 
     public NavigationHelper(EmulatorController emuManager, String emulatorNumber,
                             AccountDescriptor profile) {
+        this(emuManager, emulatorNumber, profile,
+                TapInteractionService.forController(emuManager, emulatorNumber),
+                new TemplateSearchHelper(emuManager, emulatorNumber, profile));
+    }
+
+    NavigationHelper(EmulatorController emuManager, String emulatorNumber, AccountDescriptor profile,
+                     TapInteractionService taps, TemplateSearchHelper searcher) {
         this.emu = emuManager;
         this.device = emulatorNumber;
-        this.taps = TapInteractionService.forController(emuManager, emulatorNumber);
-        this.searcher = new TemplateSearchHelper(emuManager, emulatorNumber, profile);
+        this.taps = taps;
+        this.searcher = searcher;
         this.log = new ProfileContextLogger(NavigationHelper.class, profile);
         this.accountName = profile.getName();
         this.logs = LoggingService.obtain();
@@ -111,8 +142,7 @@ public class NavigationHelper {
         else if (menu == AllianceMenu.HELP) tpl = TemplatesEnum.ALLIANCE_HELP_BUTTON;
         else tpl = TemplatesEnum.ALLIANCE_TRIUMPH_BUTTON;
 
-        ImageSearchResultData hit = searcher.locatePattern(tpl,
-                SearchConfigConstants.SINGLE_WITH_RETRIES);
+        ImageSearchResultData hit = searcher.locatePattern(tpl, ALLIANCE_MENU_ENTRY_SEARCH);
         if (!hit.isFound()) return false;
         taps.tapInside(hit, 1, 1000);
         return true;
@@ -144,9 +174,7 @@ public class NavigationHelper {
             swipeToBakeryEntry();
             waitForBuildingTransition();
         } else if (destination == BuildingDestination.FARM) {
-            swipeToFarmEntry();
-            waitForBuildingTransition();
-            if (!isFarmEntryVisible()) {
+            if (!scrollToFarmEntry()) {
                 pressBackFromSurvivorStatus();
                 if (farmExpected) {
                     broadcastWarn("Farm entry was not confirmed after the bounded Survivor Status scroll");
@@ -170,6 +198,18 @@ public class NavigationHelper {
 
     void tapSurvivorStatusEntry() {
         taps.tapInside(CommonGameAreas.SURVIVOR_STATUS_ENTRY);
+    }
+
+    /** Repeats the swipe with each check because one sent before the list has opened is lost. */
+    private boolean scrollToFarmEntry() {
+        for (int check = 1; check <= FARM_ENTRY_CHECKS; check++) {
+            swipeToFarmEntry();
+            waitForBuildingTransition();
+            if (isFarmEntryVisible()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     void swipeToFarmEntry() {
@@ -331,6 +371,8 @@ public class NavigationHelper {
             reached = navigateToWildernessIntel(destination);
         } else if (destination == SidebarDestination.CRYSTAL_LABORATORY) {
             reached = navigateToCrystalLaboratory();
+        } else if (destination == SidebarDestination.LIFE_ESSENCE) {
+            reached = navigateToDirectSidebarDestination(destination) && awaitIsland();
         } else {
             reached = navigateToDirectSidebarDestination(destination);
         }
@@ -339,6 +381,24 @@ public class NavigationHelper {
             broadcastWarn("Sidebar navigation failed: " + destination);
         }
         return reached;
+    }
+
+    /**
+     * The island carries the same City button as the world map. Its buildings and claim markers
+     * are drawn a few seconds after that button, so an earlier capture looks like an empty island.
+     */
+    boolean awaitIsland() {
+        if (!searcher.locatePattern(TemplatesEnum.GAME_HOME_WORLD, SCENE_ARRIVAL_SEARCH).isFound()) {
+            broadcastWarn("Island did not finish loading");
+            return false;
+        }
+        interruptibleWait(ISLAND_DRAW_MS);
+        return true;
+    }
+
+    /** Waits for the city after the island exit so the next task does not press Back on the clouds. */
+    public void awaitCityAfterIsland() {
+        searcher.locatePattern(TemplatesEnum.GAME_HOME_FURNACE, SCENE_ARRIVAL_SEARCH);
     }
 
     boolean navigateToDirectSidebarDestination(SidebarDestination destination) {
@@ -416,24 +476,23 @@ public class NavigationHelper {
     }
 
     boolean isIntelScreenActive() {
-        for (int probe = 1; probe <= 2; probe++) {
-            ImageSearchResultData screenOne = searcher.locatePattern(TemplatesEnum.INTEL_SCREEN_1,
-                    SearchConfigConstants.DEFAULT_SINGLE);
-            if (screenOne != null && screenOne.isFound()) {
+        long startedAt = monotonicMillis();
+        do {
+            if (isIntelTemplateVisible(TemplatesEnum.INTEL_SCREEN_1)
+                    || isIntelTemplateVisible(TemplatesEnum.INTEL_SCREEN_2)) {
                 return true;
             }
-            ImageSearchResultData screenTwo = searcher.locatePattern(TemplatesEnum.INTEL_SCREEN_2,
-                    SearchConfigConstants.DEFAULT_SINGLE);
-            if (screenTwo != null && screenTwo.isFound()) {
-                return true;
-            }
-            if (probe == 1) {
-                if (!waitForIntelTransition(300)) {
-                    return false;
-                }
-            }
-        }
+        } while (monotonicMillis() - startedAt < INTEL_SCREEN_WAIT_MS && waitForIntelTransition(300));
         return false;
+    }
+
+    boolean isIntelTemplateVisible(TemplatesEnum template) {
+        ImageSearchResultData hit = searcher.locatePattern(template, SearchConfigConstants.DEFAULT_SINGLE);
+        return hit != null && hit.isFound();
+    }
+
+    long monotonicMillis() {
+        return System.nanoTime() / 1_000_000L;
     }
 
     boolean waitForIntelTransition(long milliseconds) {
@@ -736,7 +795,7 @@ public class NavigationHelper {
                     taps.tapInside(w);
                     interruptibleWait(2000);
                     if (searcher.locatePattern(TemplatesEnum.GAME_HOME_FURNACE,
-                            SearchConfigConstants.DEFAULT_SINGLE).isFound()) return target;
+                            SCENE_ARRIVAL_SEARCH).isFound()) return target;
                 }
             } else if (target == LaunchPoint.WORLD && atHome) {
                 ImageSearchResultData h = searcher.locatePattern(TemplatesEnum.GAME_HOME_FURNACE,
@@ -746,7 +805,7 @@ public class NavigationHelper {
                     taps.tapInside(h);
                     interruptibleWait(2000);
                     if (searcher.locatePattern(TemplatesEnum.GAME_HOME_WORLD,
-                            SearchConfigConstants.DEFAULT_SINGLE).isFound()) return target;
+                            SCENE_ARRIVAL_SEARCH).isFound()) return target;
                 }
             }
 
@@ -754,7 +813,7 @@ public class NavigationHelper {
             if (!atHome && !atWorld) {
                 broadcastDebug("Unknown screen - back (" + pass + "/" + budget + ")");
                 checkpoint.run();
-                emu.pressBack(device);
+                pressBack();
                 interruptibleWait(300);
             }
             pass++;
@@ -785,7 +844,11 @@ public class NavigationHelper {
         logs.emit(TpMessageSeverityEnum.DEBUG, "NavigationHelper", accountName, msg);
     }
 
-    private void interruptibleWait(long ms) {
+    void pressBack() {
+        emu.pressBack(device);
+    }
+
+    void interruptibleWait(long ms) {
         try { Thread.sleep(ms); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
     }
 

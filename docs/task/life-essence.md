@@ -6,6 +6,12 @@ island is not evidence that the next opportunity is the reset itself. No
 recharge duration was supplied. The scheduler must not invent one, and the
 marker count is not a storage capacity.
 
+Opening the island shows clouds for several seconds. On saved live frames the City
+button (`GAME_HOME_WORLD`) scored 54 percent on the clouds and 99.8 percent on the
+island, and buildings and markers were drawn a few seconds after it. Navigation
+therefore waits for that button and then five more seconds. An island that does
+not load is a failed navigation, never an empty island (live, 2026-12-14).
+
 A valid capture with no marker means the island is already collected. The
 routine then reschedules at the profile offset. A failed capture — device
 missing or offline, incomplete screencap, null frame, unsupported pixel depth,
@@ -19,7 +25,10 @@ retry policy. The weekly scroll and the Like action run only after a clean
 finish.
 
 Alliance Life Essence caring is a separate routine: it spends up to three
-daily assists on other members' islands, then schedules the reset.
+daily assists on other members' islands, then schedules the reset. The island
+list fills in over a few seconds: the caring marker scored 78 percent while
+names were still missing and 98.7 percent once loaded, so the routine looks for
+at least five seconds before it treats the day's assists as spent.
 
 A marker is an orange region with a vivid-green leaf in its upper part. On both
 saved island frames the leaf centroid sits 6 to 14 pixels above the box center,

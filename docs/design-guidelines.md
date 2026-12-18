@@ -50,6 +50,12 @@ than immediately detecting the same state again.
 
 ## Bounded And Safe Execution
 
+Capture speed differs by backend, so an attempt count alone is not a duration.
+`TemplateSearchHelper` and `ResilientOcrExecutor` pace their retries through
+`RetryPacing`; use them, or `RetryPacing` directly, instead of a hand-written
+capture loop. When a screen can take longer to load, also set a minimum duration
+such as `withMinSearchMillis`.
+
 Every loop needs a timeout, retry limit, or explicit state transition. Expected
 exit paths must reschedule or intentionally stop. Centralize scheduling decisions
 when practical to avoid hidden double-rescheduling, and verify important actions

@@ -9,6 +9,7 @@ import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.engine.emulator.EmulatorController;
 import dev.frostguard.engine.service.LoggingService;
 import dev.frostguard.vision.logging.ProfileContextLogger;
+import dev.frostguard.vision.timing.RetryPacing;
 
 import java.util.List;
 import java.util.Objects;
@@ -80,39 +81,58 @@ public class TemplateSearchHelper {
 
     private ImageSearchResultData retrySearch(TemplatesEnum tpl, SearchConfig cfg,
                                               boolean mono, boolean multiScale) {
-        ImageSearchResultData last = null;
-        for (int a = 1; a <= cfg.getMaxAttempts(); a++) {
+        ImageSearchResultData last;
+        long startedAt = monotonicMillis();
+        long attemptStartedAt = startedAt;
+        int a = 0;
+        do {
+            if (a > 0) pauseBeforeRetry(cfg, attemptStartedAt);
+            attemptStartedAt = monotonicMillis();
+            a++;
             preemptionHook.run();
             last = multiScale ? doSearchMultiScale(tpl, cfg) : mono ? doSearchGrey(tpl, cfg) : doSearch(tpl, cfg);
             if (last != null && last.isFound()) {
                 dbg(tpl.name() + (multiScale ? " (multi-scale)" : "") + " found @ attempt " + a);
                 return last;
             }
-            if (a < cfg.getMaxAttempts()) sleepWithPreemption(cfg.getDelayBetweenAttempts());
-        }
-        dbg(tpl.name() + (multiScale ? " (multi-scale)" : "") + " not found after " + cfg.getMaxAttempts() + " attempts");
+        } while (mayRetry(cfg, a, startedAt));
+        dbg(tpl.name() + (multiScale ? " (multi-scale)" : "") + " not found after " + a + " attempts");
         return last;
     }
 
     private List<ImageSearchResultData> retryMultiSearch(TemplatesEnum tpl, SearchConfig cfg,
                                                          boolean mono) {
-        List<ImageSearchResultData> last = null;
-        for (int a = 1; a <= cfg.getMaxAttempts(); a++) {
+        List<ImageSearchResultData> last;
+        long startedAt = monotonicMillis();
+        long attemptStartedAt = startedAt;
+        int a = 0;
+        do {
+            if (a > 0) pauseBeforeRetry(cfg, attemptStartedAt);
+            attemptStartedAt = monotonicMillis();
+            a++;
             preemptionHook.run();
             last = mono ? doMultiGrey(tpl, cfg) : doMulti(tpl, cfg);
             if (last != null && !last.isEmpty()) {
                 dbg(tpl.name() + ": " + last.size() + " matches");
                 return last;
             }
-            if (a < cfg.getMaxAttempts()) sleepWithPreemption(cfg.getDelayBetweenAttempts());
-        }
-        dbg(tpl.name() + " multi not found after " + cfg.getMaxAttempts() + " attempts");
+        } while (mayRetry(cfg, a, startedAt));
+        dbg(tpl.name() + " multi not found after " + a + " attempts");
         return last;
+    }
+
+    private void pauseBeforeRetry(SearchConfig cfg, long attemptStartedAt) {
+        sleepWithPreemption(RetryPacing.pauseAfter(
+                monotonicMillis() - attemptStartedAt, cfg.getDelayBetweenAttempts()));
+    }
+
+    private boolean mayRetry(SearchConfig cfg, int attempts, long startedAt) {
+        return attempts < cfg.getMaxAttempts() || monotonicMillis() - startedAt < cfg.getMinSearchMillis();
     }
 
     // ── single-shot delegates ────────────────────────────────────────
 
-    private ImageSearchResultData doSearch(TemplatesEnum tpl, SearchConfig c) {
+    ImageSearchResultData doSearch(TemplatesEnum tpl, SearchConfig c) {
         if (c.hasArea())        return emu.locatePattern(device, tpl, c.getArea().topLeft(), c.getArea().bottomRight(), c.getThreshold());
         if (c.hasCoordinates()) return emu.locatePattern(device, tpl, c.getStartPoint(), c.getEndPoint(), c.getThreshold());
         return emu.locatePattern(device, tpl, c.getThreshold());
@@ -130,7 +150,7 @@ public class TemplateSearchHelper {
         return emu.locatePatternMultiScale(device, tpl, c.getThreshold());
     }
 
-    private List<ImageSearchResultData> doMulti(TemplatesEnum tpl, SearchConfig c) {
+    List<ImageSearchResultData> doMulti(TemplatesEnum tpl, SearchConfig c) {
         if (c.hasArea())        return emu.locateAllPatterns(device, tpl, c.getArea().topLeft(), c.getArea().bottomRight(), c.getThreshold(), c.getMaxResults());
         if (c.hasCoordinates()) return emu.locateAllPatterns(device, tpl, c.getStartPoint(), c.getEndPoint(), c.getThreshold(), c.getMaxResults());
         return emu.locateAllPatterns(device, tpl, c.getThreshold(), c.getMaxResults());
@@ -146,7 +166,7 @@ public class TemplateSearchHelper {
 
     private void sleepWithPreemption(long ms) {
         preemptionHook.run();
-        try { Thread.sleep(ms); }
+        try { pause(ms); }
         catch (InterruptedException e) {
             warn("Sleep interrupted");
             Thread.currentThread().interrupt();
@@ -155,11 +175,20 @@ public class TemplateSearchHelper {
         }
     }
 
+    void pause(long ms) throws InterruptedException {
+        Thread.sleep(ms);
+    }
+
+    long monotonicMillis() {
+        return System.nanoTime() / 1_000_000L;
+    }
+
     // ── SearchConfig ─────────────────────────────────────────────────
 
     public static class SearchConfig {
         private final int maxAttempts;
         private final long delayBetweenAttempts;
+        private final long minSearchMillis;
         private final int threshold;
         private final int maxResults;
         private final PointData startPoint;
@@ -169,6 +198,7 @@ public class TemplateSearchHelper {
         private SearchConfig(Builder b) {
             this.maxAttempts = b.maxAttempts;
             this.delayBetweenAttempts = b.delay;
+            this.minSearchMillis = b.minSearchMillis;
             this.threshold = b.threshold;
             this.maxResults = b.maxResults;
             this.startPoint = b.sp;
@@ -181,6 +211,7 @@ public class TemplateSearchHelper {
         public static class Builder {
             private int maxAttempts = 1;
             private long delay = 300;
+            private long minSearchMillis = 0;
             private int threshold = 90;
             private int maxResults = 1;
             private PointData sp, ep;
@@ -188,6 +219,11 @@ public class TemplateSearchHelper {
 
             public Builder withMaxAttempts(int v) { this.maxAttempts = v; return this; }
             public Builder withDelay(long v)      { this.delay = v; return this; }
+            /**
+             * Keeps retrying past the attempt limit until this much time has passed. Use it when the
+             * screen may need longer to be drawn than the paced attempts allow.
+             */
+            public Builder withMinSearchMillis(long v) { this.minSearchMillis = v; return this; }
             public Builder withThreshold(int v)   { this.threshold = v; return this; }
             public Builder withMaxResults(int v)  { this.maxResults = v; return this; }
             public Builder withArea(AreaData a)   { this.area = a; sp = ep = null; return this; }
@@ -197,6 +233,7 @@ public class TemplateSearchHelper {
 
         public int getMaxAttempts()          { return maxAttempts; }
         public long getDelayBetweenAttempts(){ return delayBetweenAttempts; }
+        public long getMinSearchMillis()     { return minSearchMillis; }
         public int getThreshold()            { return threshold; }
         public int getMaxResults()           { return maxResults; }
         public PointData getStartPoint()     { return startPoint; }

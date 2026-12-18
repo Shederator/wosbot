@@ -177,6 +177,11 @@ class NavigationHelperIntelPolicyTest {
         }
 
         @Override
+        boolean awaitIsland() {
+            return true;
+        }
+
+        @Override
         boolean navigateToDirectSidebarDestination(SidebarDestination destination) {
             directActions++;
             return true;

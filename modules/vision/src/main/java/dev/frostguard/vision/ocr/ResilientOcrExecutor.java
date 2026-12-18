@@ -10,6 +10,7 @@ import java.util.concurrent.CancellationException;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import dev.frostguard.vision.ocr.OcrException;
+import dev.frostguard.vision.timing.RetryPacing;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -63,7 +64,8 @@ public class ResilientOcrExecutor<R> {
      * @param upperLeft    upper-left corner of the capture area
      * @param lowerRight   lower-right corner of the capture area
      * @param maxAttempts  total number of tries before giving up
-     * @param pauseMillis  wait between consecutive attempts
+     * @param pauseMillis  wait between consecutive attempts, extended by
+     *                     {@link RetryPacing} when an attempt was very fast
      * @param config       engine parameters (may be {@code null})
      * @param acceptor     predicate that returns {@code true} when the
      *                     raw text is good enough
@@ -80,6 +82,7 @@ public class ResilientOcrExecutor<R> {
 
         for (int trial = 0; trial < maxAttempts; trial++) {
             checkCancellation();
+            long trialStartedAt = monotonicMillis();
             log.debug("OCR trial {} / {}", trial + 1, maxAttempts);
             try {
                 String raw = textExtractor.extractText(config, upperLeft, lowerRight);
@@ -106,7 +109,7 @@ public class ResilientOcrExecutor<R> {
 
             if (trial < maxAttempts - 1) {
                 try {
-                    Thread.sleep(pauseMillis);
+                    pause(RetryPacing.pauseAfter(monotonicMillis() - trialStartedAt, pauseMillis));
                 } catch (InterruptedException ie) {
                     Thread.currentThread().interrupt();
                     throw new CancellationException("OCR retry interrupted");
@@ -114,6 +117,14 @@ public class ResilientOcrExecutor<R> {
             }
         }
         return null;
+    }
+
+    void pause(long millis) throws InterruptedException {
+        Thread.sleep(millis);
+    }
+
+    long monotonicMillis() {
+        return System.nanoTime() / 1_000_000L;
     }
 
     private static void checkCancellation() {
