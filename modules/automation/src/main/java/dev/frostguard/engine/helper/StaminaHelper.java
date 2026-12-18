@@ -20,6 +20,7 @@ import dev.frostguard.vision.ocr.ResilientOcrExecutor;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.regex.Pattern;
 
 // Orchestrates stamina tracking: OCR reads, regen delay computation,
 // availability gating, item top-ups, and travel time parsing.
@@ -28,6 +29,11 @@ public class StaminaHelper {
     private static final int STAMINA_DIALOG_SETTLE_MS = 1000;
     private static final int STAMINA_OCR_ATTEMPTS = 5;
     private static final long STAMINA_OCR_RETRY_MS = 200L;
+    private static final Pattern HUD_STAMINA_FRACTION =
+            Pattern.compile("([0-9]+|[1-9][0-9]{0,2}(?:,[0-9]{3})+)\\s*/\\s*[1-9][0-9]*");
+    // OCR can read an over-cap thousands separator as a slash, e.g. 3/723/200.
+    private static final Pattern HUD_STAMINA_MISREAD_GROUPING =
+            Pattern.compile("([1-9][0-9]{0,2}(?:/[0-9]{3})+)\\s*/\\s*200");
 
     private final EmulatorController device;
     private final String deviceSlot;
@@ -46,6 +52,25 @@ public class StaminaHelper {
         void openStaminaDialog(int settleMs) throws Exception;
         Integer readStamina(int attempts, long retryMs) throws Exception;
         void cleanup() throws Exception;
+    }
+
+    static Integer parseHudStamina(String text) {
+        if (text == null) {
+            return null;
+        }
+        String value = text.strip();
+        var fraction = HUD_STAMINA_FRACTION.matcher(value);
+        if (!fraction.matches()) {
+            fraction = HUD_STAMINA_MISREAD_GROUPING.matcher(value);
+            if (!fraction.matches()) {
+                return null;
+            }
+        }
+        try {
+            return Integer.parseInt(fraction.group(1).replace(",", "").replace("/", ""));
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
     }
 
     public StaminaHelper(EmulatorController emuManager, String emulatorNumber,
@@ -78,9 +103,9 @@ public class StaminaHelper {
                         CommonGameAreas.STAMINA_OCR_AREA.topLeft(),
                         CommonGameAreas.STAMINA_OCR_AREA.bottomRight(),
                         attempts, retryMs,
-                        CommonOCRSettings.STAMINA_FRACTION_SETTINGS,
-                        RegexNumberParser::hasFractionSyntax,
-                        RegexNumberParser::numerator);
+                        CommonOCRSettings.HUD_STAMINA_FRACTION_SETTINGS,
+                        text -> parseHudStamina(text) != null,
+                        StaminaHelper::parseHudStamina);
             }
 
             @Override
