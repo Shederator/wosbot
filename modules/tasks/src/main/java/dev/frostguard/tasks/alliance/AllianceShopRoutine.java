@@ -6,14 +6,20 @@ import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.*;
 import dev.frostguard.engine.config.PriorityConfigResolver;
+import dev.frostguard.engine.diagnostics.DiagnosticSnapshotStore;
+import dev.frostguard.engine.service.TaskFailureIncidentService;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
+import dev.frostguard.tasks.diagnostics.TaskControlSignals;
 import dev.frostguard.engine.service.StatisticsService;
 import dev.frostguard.vision.convert.RegexNumberParser;
+import dev.frostguard.vision.convert.ImageConverter;
 import java.awt.*;
 import java.util.List;
+import java.util.ArrayList;
+import java.time.LocalDateTime;
 import java.util.regex.Pattern;
 import static dev.frostguard.api.configs.TemplatesEnum.*;
 
@@ -55,6 +61,11 @@ private static final PointData DAILY_TAB_TOP_LEFT_VALUE = new PointData(150, 123
 
 private static final PointData DAILY_TAB_BOTTOM_RIGHT_VALUE = new PointData(290, 1263);
 
+private static final PointData TODAY_LABEL_TOP_LEFT = new PointData(150, 1220);
+private static final PointData TODAY_LABEL_BOTTOM_RIGHT = new PointData(290, 1270);
+private static final PointData WEEK_LABEL_TOP_LEFT = new PointData(450, 1220);
+private static final PointData WEEK_LABEL_BOTTOM_RIGHT = new PointData(590, 1270);
+
 private static final int GRID_START_X_VALUE = 27;
 
 private static final int GRID_START_Y_VALUE = 192;
@@ -71,7 +82,12 @@ private static final int EXPERT_Y_OFFSET_VALUE = 121;
 
 private static final int CARDS_PER_ROW_VALUE = 3;
 
-private static final int MAX_CARD_POSITIONS_LIMIT = 9;
+private static final int VISIBLE_CARD_POSITIONS = 9;
+private static final int TOTAL_DAILY_CARD_POSITIONS = 12;
+private static final int SHOP_SCROLL_DURATION_MS = 500;
+private static final int SHOP_SCROLL_SETTLE_MS = 500;
+private static final PointData SHOP_SCROLL_START = new PointData(360, 1050);
+private static final PointData SHOP_SCROLL_END = new PointData(360, 623);
 
 private static final int PRICE_OFFSET_X_VALUE = 54;
 
@@ -109,6 +125,8 @@ private Integer minDiscountPercent;
 
 private boolean expertUnlocked;
 
+private int gridScrollOffset;
+
 public AllianceShopRoutine(AccountDescriptor profile, TpDailyTaskEnum tpDailyTask) {
         super(profile, tpDailyTask);
         this.recurring = false;
@@ -119,9 +137,8 @@ public AllianceShopRoutine(AccountDescriptor profile, TpDailyTaskEnum tpDailyTas
         hydrateConfiguration();
 
         if (!reachShopAndReadCoins()) {
-            logWarning(routineLogAllianceShopLine("Could not navigate to shop or read coins. Task ending."));
-            setRecurring(false);
-            return;
+            String snapshot = captureShopDiagnostic("shop-unconfirmed");
+            throw unknownOutcome("Could not navigate to Alliance Shop or read coins; " + snapshot);
         }
 
         if (!validateMinimumCoinsFlow()) {
@@ -160,13 +177,7 @@ private enum BuyResult {
         PURCHASED,
 
 
-        SOLD_OUT,
-
-
         INSUFFICIENT_DISCOUNT,
-
-
-        CANT_AFFORD,
 
 
         ERROR
@@ -203,6 +214,33 @@ private static class PriceCheck {
         int getAvailableQuantity() {
             return availableQuantity;
         }
+    }
+
+private static final class UnknownShopOutcome extends IllegalStateException {
+        UnknownShopOutcome(String message) { super(message); }
+    }
+
+IllegalStateException unknownOutcome(String message) {
+        // Replace any stale future schedule with the scheduler's bounded failure retry.
+        reschedule(LocalDateTime.now().plus(TaskFailureIncidentService.DEFAULT_UNHANDLED_RETRY_DELAY));
+        setRecurring(true);
+        return new UnknownShopOutcome(message);
+    }
+
+RawImageData captureShopFrame() {
+        return emuManager.captureScreen(EMULATOR_NUMBER);
+    }
+
+RawImageData captureShopDiagnosticFrame() {
+        return captureShopFrame();
+    }
+
+DiagnosticSnapshotStore shopSnapshotStore() {
+        return DiagnosticSnapshotStore.forCurrentWorkspace();
+    }
+
+private String captureShopDiagnostic(String situation) {
+        return TaskDiagnosticSnapshots.capture(this::captureShopDiagnosticFrame, "allianceshop", situation, shopSnapshotStore());
     }
 
 private String routineLogAllianceShopLine(String note) {
@@ -280,7 +318,7 @@ private void detectExpertUnlockFlow() {
 private PriceCheck validateItemPriceFlow(int cardIndex, AllianceShopItemEnum shopItem) {
         Integer itemPrice = scanItemPrice(cardIndex, shopItem);
 
-        if (itemPrice == null) {
+        if (itemPrice == null || itemPrice <= 0) {
             return new PriceCheck(BuyResult.ERROR, 0, 0);
         }
 
@@ -292,7 +330,7 @@ private PriceCheck validateItemPriceFlow(int cardIndex, AllianceShopItemEnum sho
         if (availableQty == null) {
             logWarning(routineLogAllianceShopLine("Available quantity is unknown for " + shopItem.getDisplayName()
                     + "; skipping purchase. "
-                    + TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "allianceshop", "quantity-ocr")));
+                    + captureShopDiagnostic("quantity-ocr")));
             return new PriceCheck(BuyResult.ERROR, itemPrice, 0);
         }
 
@@ -357,42 +395,6 @@ private boolean reachShopAndReadCoins() {
         return true;
     }
 
-private boolean managePurchaseOutcome(
-            BuyResult outcome,
-            AllianceShopItemEnum shopItem,
-            AllianceShopItemEnum.Availability tab) {
-
-        switch (outcome) {
-            case PURCHASED:
-                logDebug(routineLogAllianceShopLine("Successfully purchased item"));
-                StatisticsService.obtain().addToCounter(profile, "Alliance Shop Purchases", 1);
-                break;
-            case CANT_AFFORD:
-                logInfo(routineLogAllianceShopLine("Cannot afford item " + shopItem.getDisplayName() +
-                        ". Stopping further purchases."));
-                return false;
-
-            case SOLD_OUT:
-                logInfo(routineLogAllianceShopLine("Item " + shopItem.getDisplayName() + " is sold out in " + tab +
-                        " tab. Continuing with next tab/priority."));
-                break;
-            case INSUFFICIENT_DISCOUNT:
-                logInfo(routineLogAllianceShopLine("Item " + shopItem.getDisplayName() +
-                        " does not meet discount threshold in " + tab +
-                        " tab. Continuing."));
-                break;
-            case ERROR:
-            default:
-                logWarning(routineLogAllianceShopLine("Unexpected error while attempting to purchase " +
-                        shopItem.getDisplayName() + " in " + tab +
-                        " tab. Stopping the purchase cycle."));
-                return false;
-        }
-
-        return true;
-
-    }
-
 private void dismissPurchaseDialog() {
         tapInside(CLOSE_TOP_LEFT_VALUE, CLOSE_BOTTOM_RIGHT_VALUE, 3, 200);
     }
@@ -434,6 +436,16 @@ private TemplatesEnum resolveItemTemplate(AllianceShopItemEnum item) {
         };
     }
 
+private TemplatesEnum resolveFixedTemplate(AllianceShopItemEnum item) {
+        return switch (item) {
+            case MYTHIC_HERO_SHARDS -> ALLIANCE_SHOP_MYTHIC_SHARD;
+            case PET_FOOD -> ALLIANCE_SHOP_PET_FOOD;
+            case PET_CHEST -> ALLIANCE_SHOP_PET_CHEST;
+            case TRANSFER_PASS -> ALLIANCE_SHOP_TRANSFER_PASS;
+            default -> null;
+        };
+    }
+
 private void confirmPurchaseFlow() {
         tapInside(CONFIRM_BUTTON_TOP_LEFT_VALUE, CONFIRM_BUTTON_BOTTOM_RIGHT_VALUE, 1, 1000);
     }
@@ -445,29 +457,120 @@ private List<AllianceShopItemEnum.Availability> resolveTabsForItem(AllianceShopI
         return List.of(item.availability());
     }
 
-private boolean handlePriorityItem(AllianceShopItemEnum shopItem) {
-        List<AllianceShopItemEnum.Availability> tabsToCheck = resolveTabsForItem(shopItem);
-
-        for (AllianceShopItemEnum.Availability tab : tabsToCheck) {
-            if (hasReachedMinimumCoinsFlow()) {
-                logInfo(routineLogAllianceShopLine("Reached minimum coins threshold during multi-tab processing."));
-                return true;
-
+List<AllianceShopOfferPlanner.Offer> scanItemOffers(AllianceShopItemEnum item, AllianceShopItemEnum.Availability tab) {
+        switchToTabFlow(tab);
+        List<AllianceShopOfferPlanner.Offer> offers = new ArrayList<>();
+        if (tab == AllianceShopItemEnum.Availability.WEEKLY && resolveFixedTemplate(item) != null) {
+            int position = AllianceShopFixedSlot.find(item, candidate -> matchesItemAt(item, tab, candidate));
+            if (position < 0) {
+                int soldOut = AllianceShopFixedSlot.find(item, candidate -> isSoldOutAt(item, candidate));
+                if (soldOut >= 0) return offers;
             }
-
-            logInfo(routineLogAllianceShopLine("Inspecting " + shopItem.getDisplayName() + " in " + tab + " tab"));
-            switchToTabFlow(tab);
-
-            BuyResult outcome = handleItemInTab(shopItem, tab);
-
-            if (!managePurchaseOutcome(outcome, shopItem, tab)) {
-
-
-                return false;
+            if (position < 0 || !scanOfferAt(item, tab, position, offers)) {
+                String snapshot = captureShopDiagnostic("fixed-item-unconfirmed");
+                throw unknownOutcome("Alliance Shop could not confirm " + item.getDisplayName()
+                        + " at either the expert or legacy position; " + snapshot);
+            }
+            return offers;
+        }
+        for (int position = 1; position <= VISIBLE_CARD_POSITIONS; position++) {
+            scanOfferAt(item, tab, position, offers);
+        }
+        if (tab == AllianceShopItemEnum.Availability.DAILY) {
+            scrollTodayToLastRow();
+            for (int position = VISIBLE_CARD_POSITIONS + 1; position <= TOTAL_DAILY_CARD_POSITIONS; position++) {
+                scanOfferAt(item, tab, position, offers);
             }
         }
+        return offers;
+    }
 
+private boolean scanOfferAt(AllianceShopItemEnum item, AllianceShopItemEnum.Availability tab, int position,
+        List<AllianceShopOfferPlanner.Offer> offers) {
+        if (!matchesItemAt(item, tab, position)) return false;
+        AreaData area = resolveItemArea(position);
+        if (hasSoldOut(area, item)) return true;
+        PriceCheck check = validateItemPriceFlow(position, item);
+        if (check.getOutcome() == BuyResult.ERROR) throw offerUnknown(item, tab);
+        if (check.isValid()) {
+            offers.add(new AllianceShopOfferPlanner.Offer(tab, position, check.getPrice(), check.getAvailableQuantity()));
+        }
         return true;
+    }
+
+boolean matchesItemAt(AllianceShopItemEnum item, AllianceShopItemEnum.Availability tab, int position) {
+        TemplatesEnum template = resolveItemTemplate(item);
+        if (template != null) {
+            return templateSearchHelper.locatePattern(template, SearchConfig.builder()
+                    .withMaxAttempts(RETRIES_ITEM_SEARCH_VALUE).withDelay(200L)
+                    .withArea(resolveItemArea(position)).build()).isFound();
+        }
+        if (tab != AllianceShopItemEnum.Availability.WEEKLY) return false;
+        TemplatesEnum fixed = resolveFixedTemplate(item);
+        if (fixed == null) return false;
+        SearchConfig config = SearchConfig.builder().withMaxAttempts(RETRIES_ITEM_SEARCH_VALUE)
+                .withDelay(200L).withArea(resolveItemArea(position)).build();
+        return templateSearchHelper.locatePattern(fixed, config).isFound();
+    }
+
+boolean isSoldOutAt(AllianceShopItemEnum item, int position) {
+        return hasSoldOut(resolveItemArea(position), item);
+    }
+
+void purchaseObservedOffer(AllianceShopItemEnum item, AllianceShopOfferPlanner.Offer offer) {
+        int quantity = computeBuyQtyFlow(currentCoins, minCoins, offer.price(), offer.quantity());
+        if (quantity <= 0) {
+            logInfo(routineLogAllianceShopLine("Cannot afford " + item.getDisplayName() + " at " + offer.price()
+                    + "; checking remaining offers."));
+            return;
+        }
+        switchToTabFlow(offer.tab());
+        if (offer.position() > VISIBLE_CARD_POSITIONS) scrollTodayToLastRow();
+        if (!matchesItemAt(item, offer.tab(), offer.position())) {
+            throw offerUnknown(item, offer.tab());
+        }
+        if (hasSoldOut(resolveItemArea(offer.position()), item)) {
+            logInfo(routineLogAllianceShopLine(item.getDisplayName() + " is now sold out; checking remaining offers."));
+            return;
+        }
+        PriceCheck check = validateItemPriceFlow(offer.position(), item);
+        if (!check.isValid() || check.getPrice() != offer.price()) {
+            throw offerUnknown(item, offer.tab());
+        }
+        quantity = computeBuyQtyFlow(currentCoins, minCoins, check.getPrice(), check.getAvailableQuantity());
+        if (quantity <= 0) {
+            logInfo(routineLogAllianceShopLine("No affordable quantity remains for " + item.getDisplayName()
+                    + "; checking remaining offers."));
+            return;
+        }
+        if (!performPurchase(item, check.getPrice(), check.getAvailableQuantity(), quantity, offer.position())) {
+            throw offerUnknown(item, offer.tab());
+        }
+        StatisticsService.obtain().addToCounter(profile, "Alliance Shop Purchases", 1);
+    }
+
+private IllegalStateException offerUnknown(AllianceShopItemEnum item, AllianceShopItemEnum.Availability tab) {
+        String snapshot = captureShopDiagnostic("offer-unknown");
+        return unknownOutcome("Alliance Shop outcome unknown for " + item.getDisplayName() + " in " + tab
+                + "; retry required; " + snapshot);
+    }
+
+void handlePriorityItem(AllianceShopItemEnum shopItem) {
+        try {
+            List<AllianceShopOfferPlanner.Offer> offers = new ArrayList<>();
+            for (AllianceShopItemEnum.Availability tab : resolveTabsForItem(shopItem)) {
+                offers.addAll(scanItemOffers(shopItem, tab));
+            }
+            for (AllianceShopOfferPlanner.Offer offer : AllianceShopOfferPlanner.prioritize(offers)) {
+                purchaseObservedOffer(shopItem, offer);
+            }
+        } catch (RuntimeException failure) {
+            TaskControlSignals.rethrowControlSignal(failure);
+            if (failure instanceof UnknownShopOutcome) throw failure;
+            String snapshot = captureShopDiagnostic("visit-error");
+            throw unknownOutcome("Alliance Shop failed while processing " + shopItem.getDisplayName()
+                    + "; cause=" + failure.getClass().getSimpleName() + "; " + snapshot);
+        }
     }
 
 private void logPrioritiesFlow(List<PriorityItemData> priorities) {
@@ -518,27 +621,7 @@ private AreaData resolvePriceArea(int cardNumber) {
         return resolveCardArea(cardNumber, PRICE_OFFSET_X_VALUE, PRICE_OFFSET_Y_VALUE, PRICE_WIDTH_VALUE, PRICE_HEIGHT_VALUE);
     }
 
-private Integer resolveCardIndex(AllianceShopItemEnum item) {
-        TemplatesEnum template = resolveItemTemplate(item);
-
-        if (template != null) {
-            Integer foundIndex = seekForItemCard(template);
-            if (foundIndex != null) {
-                return foundIndex;
-            }
-        }
-
-
-        return switch (item) {
-            case MYTHIC_HERO_SHARDS -> 1;
-            case PET_FOOD -> 2;
-            case PET_CHEST -> 3;
-            case TRANSFER_PASS -> 4;
-            default -> null;
-        };
-    }
-
-private void switchToTabFlow(AllianceShopItemEnum.Availability tab) {
+void switchToTabFlow(AllianceShopItemEnum.Availability tab) {
         switch (tab) {
             case WEEKLY -> tapInside(WEEKLY_TAB_TOP_LEFT_VALUE, WEEKLY_TAB_BOTTOM_RIGHT_VALUE, 3, 200);
             case DAILY -> tapInside(DAILY_TAB_TOP_LEFT_VALUE, DAILY_TAB_BOTTOM_RIGHT_VALUE, 3, 200);
@@ -549,29 +632,43 @@ private void switchToTabFlow(AllianceShopItemEnum.Availability tab) {
             }
         }
         sleepTask(1500);
-
+        if (tab == AllianceShopItemEnum.Availability.BOTH) {
+            throw new IllegalStateException("Cannot confirm an unspecified shop tab");
+        }
+        boolean today = tab == AllianceShopItemEnum.Availability.DAILY;
+        gridScrollOffset = 0;
+        PointData topLeft = today ? TODAY_LABEL_TOP_LEFT : WEEK_LABEL_TOP_LEFT;
+        PointData bottomRight = today ? TODAY_LABEL_BOTTOM_RIGHT : WEEK_LABEL_BOTTOM_RIGHT;
+        String label = readStringValue(topLeft, bottomRight, OcrSettingsData.assembler()
+                .textLayout(OcrSettingsData.TextLayout.SINGLE_LINE).build());
+        var frame = ImageConverter.toBufferedImage(captureShopFrame());
+        String expected = today ? "Today" : "Week";
+        if (label == null || !label.trim().equalsIgnoreCase(expected)
+                || !AllianceShopTabSelection.selected(frame, today)) {
+            String snapshot = captureShopDiagnostic("tab-unconfirmed");
+            throw unknownOutcome("Could not confirm selected " + expected + " tab; label=" + label + "; " + snapshot);
+        }
+        if (today) {
+            swipe(SHOP_SCROLL_END, SHOP_SCROLL_START, SHOP_SCROLL_DURATION_MS);
+            sleepTask(SHOP_SCROLL_SETTLE_MS);
+        }
     }
 
-private Integer seekForItemCard(TemplatesEnum template) {
-        for (int i = 1; i <= MAX_CARD_POSITIONS_LIMIT; i++) {
-            AreaData area = resolveItemArea(i);
-
-            ImageSearchResultData searchResult = templateSearchHelper.locatePattern(
-                    template,
-                    SearchConfig.builder()
-                            .withMaxAttempts(RETRIES_ITEM_SEARCH_VALUE)
-                            .withDelay(200L)
-                            .withArea(area)
-                            .build());
-
-            if (searchResult.isFound()) {
-                logDebug(routineLogAllianceShopLine("Detected " + template.name() + " at card position " + i));
-                return i;
-            }
+void scrollTodayToLastRow() {
+        var before = ImageConverter.toBufferedImage(captureShopFrame());
+        swipe(SHOP_SCROLL_START, SHOP_SCROLL_END, SHOP_SCROLL_DURATION_MS);
+        sleepTask(SHOP_SCROLL_SETTLE_MS);
+        var after = ImageConverter.toBufferedImage(captureShopFrame());
+        int offset = AllianceShopViewport.scrollOffset(before, after);
+        if (offset <= 0) {
+            String snapshot = captureShopDiagnostic("scroll-unconfirmed");
+            throw unknownOutcome("Today shop scroll was not confirmed; " + snapshot);
         }
-
-        logDebug(routineLogAllianceShopLine("Template " + template.name() + " not detected in any card position"));
-        return null;
+        gridScrollOffset = offset;
+        if (resolveItemArea(TOTAL_DAILY_CARD_POSITIONS).bottomRight().getY() > 1207) {
+            String snapshot = captureShopDiagnostic("last-row-incomplete");
+            throw unknownOutcome("Today shop last row is not fully visible; " + snapshot);
+        }
     }
 
 private AreaData resolveItemArea(int cardNumber) {
@@ -579,8 +676,8 @@ private AreaData resolveItemArea(int cardNumber) {
     }
 
 private AreaData resolveCardArea(int cardNumber, int offsetX, int offsetY, int width, int height) {
-        if (cardNumber < 1 || cardNumber > MAX_CARD_POSITIONS_LIMIT) {
-            throw new IllegalArgumentException("Card number must be between 1 and " + MAX_CARD_POSITIONS_LIMIT);
+        if (cardNumber < 1 || cardNumber > TOTAL_DAILY_CARD_POSITIONS) {
+            throw new IllegalArgumentException("Card number must be between 1 and " + TOTAL_DAILY_CARD_POSITIONS);
         }
 
         int expertOffset = expertUnlocked ? EXPERT_Y_OFFSET_VALUE : 0;
@@ -589,7 +686,7 @@ private AreaData resolveCardArea(int cardNumber, int offsetX, int offsetY, int w
         int col = (cardNumber - 1) % CARDS_PER_ROW_VALUE;
 
         int cardX = GRID_START_X_VALUE + col * (ITEM_WIDTH_VALUE + SPACING_X_VALUE);
-        int cardY = GRID_START_Y_VALUE + expertOffset + row * (ITEM_HEIGHT_VALUE + SPACING_Y_VALUE);
+        int cardY = GRID_START_Y_VALUE + expertOffset + row * (ITEM_HEIGHT_VALUE + SPACING_Y_VALUE) - gridScrollOffset;
 
         int x1 = cardX + offsetX;
         int y1 = cardY + offsetY;
@@ -619,8 +716,7 @@ private boolean performPurchase(
         Integer observedCoins = readCoinsFromShopDetails();
         int expectedCoins = currentCoins - qty * itemPrice;
         if (!coinsConfirmPurchase(observedCoins, expectedCoins)) {
-            String snapshot = TaskDiagnosticSnapshots.capture(
-                    emuManager, EMULATOR_NUMBER, "allianceshop", "purchase-outcome");
+            String snapshot = captureShopDiagnostic("purchase-outcome");
             logWarning(routineLogAllianceShopLine("Purchase outcome for " + shopItem.getDisplayName()
                     + " is unverified; expected coins=" + expectedCoins + ", observed=" + observedCoins
                     + ". Stopping purchases. " + snapshot));
@@ -648,44 +744,10 @@ private void handlePurchases(List<PriorityItemData> enabledPriorities) {
                 continue;
             }
 
-            if (!handlePriorityItem(shopItem)) {
-
-
-                return;
-            }
+            handlePriorityItem(shopItem);
 
             logInfo(routineLogAllianceShopLine("Concluded processing all tabs for: " + shopItem.getDisplayName()));
         }
-    }
-
-private BuyResult handleItemInTab(AllianceShopItemEnum shopItem, AllianceShopItemEnum.Availability currentTab) {
-        Integer cardIndex = resolveCardIndex(shopItem);
-        AreaData cardCoords = cardIndex != null ? resolveItemArea(cardIndex) : null;
-
-        if (cardCoords == null) {
-            logWarning(routineLogAllianceShopLine("Could not determine card coordinates for item: " + shopItem.getDisplayName()));
-            return BuyResult.ERROR;
-        }
-
-        if (hasSoldOut(cardCoords, shopItem)) {
-            return BuyResult.SOLD_OUT;
-        }
-
-        PriceCheck priceValidation = validateItemPriceFlow(cardIndex, shopItem);
-        if (!priceValidation.isValid()) {
-            return priceValidation.getOutcome();
-        }
-
-        int itemPrice = priceValidation.getPrice();
-        int quantity = computeBuyQtyFlow(currentCoins, minCoins, itemPrice, priceValidation.getAvailableQuantity());
-
-        if (quantity <= 0) {
-            logInfo(routineLogAllianceShopLine("Cannot afford any more of item: " + shopItem.getDisplayName()));
-            return BuyResult.CANT_AFFORD;
-        }
-
-        return performPurchase(shopItem, itemPrice, priceValidation.getAvailableQuantity(), quantity, cardIndex)
-                ? BuyResult.PURCHASED : BuyResult.ERROR;
     }
 
 private void chooseQuantity(int qty) {

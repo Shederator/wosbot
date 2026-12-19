@@ -2,6 +2,7 @@ package dev.frostguard.tasks.diagnostics;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -82,4 +83,20 @@ class TaskDiagnosticSnapshotsTest {
         assertEquals(2, saved.getWidth());
         assertEquals(2, saved.getHeight());
     }
+    @Test
+    void retainsAllianceShopCaptureEvenWhenValidityRejectsIt() throws IOException {
+        RawImageData frame = new RawImageData() {
+            @Override public boolean isValid() { return false; }
+        };
+        frame.setFrameBytes(new byte[] {(byte) 255, 0, 0, (byte) 255});
+        frame.setScanlineWidth(1);
+        frame.setScanlineCount(1);
+        frame.setColorDepth(32);
+        assertFalse(frame.isValid());
+        String result = TaskDiagnosticSnapshots.capture(() -> frame, "allianceshop", "tab-unconfirmed",
+                new DiagnosticSnapshotStore(workspace));
+        assertTrue(result.startsWith("snapshot=logs/snapshot/allianceshop/"), result);
+        assertNotNull(ImageIO.read(workspace.resolve(result.substring("snapshot=".length())).toFile()));
+    }
+
 }
