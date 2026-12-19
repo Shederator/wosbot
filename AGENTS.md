@@ -116,7 +116,13 @@ Typos, tiny mechanical or localized low-risk fixes, and corrections already
 tracked by a PR or parent issue do not need standalone issues.
 
 Issues must capture the outcome, scope, acceptance criteria, evidence,
-dependencies, and important risks. Use existing category labels and the
+dependencies, and important risks. For bugs, first describe each observable
+problem and its impact in the user's or player's terms, without assuming a
+technical cause. When analysis is available, map problems to their technical
+diagnoses and classify the causes (design, code, configuration, or other),
+distinguishing evidence from hypotheses. The diagnosis may be developed later
+in the PR or its discussion; it is not required when creating the issue.
+Use existing category labels and the
 board's documented priority and status workflow (`Backlog`, `Ready`, `In
 progress`, `In review`, `Blocked`, `Done`); set relative `Size` (`XS`-`XL`) from
 breadth, risk, and validation effort, and assign only the actual owner. Update
