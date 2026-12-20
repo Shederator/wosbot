@@ -971,17 +971,17 @@ private ResilientOcrExecutor<Integer> inventoryIntegerReaderForCurrentFrame() {
     }
 
 boolean hasSoldOut(AreaData cardCoords, AllianceShopItemEnum shopItem) {
-        ImageSearchResultData soldOutResult = inventoryFrame == null
+        boolean soldOut = inventoryFrame == null
                 ? templateSearchHelper.locatePattern(
                         TemplatesEnum.ALLIANCE_SHOP_SOLD_OUT,
                         SearchConfig.builder()
                                 .withMaxAttempts(RETRIES_SOLD_OUT_VALUE)
                                 .withDelay(100L)
                                 .withArea(cardCoords)
-                                .build())
+                                .build()).isFound()
                 : matchesTemplateInFrame(inventoryFrame, TemplatesEnum.ALLIANCE_SHOP_SOLD_OUT, cardCoords);
 
-        if (soldOutResult.isFound()) {
+        if (soldOut) {
             logInfo(routineLogAllianceShopLine("Item " + shopItem.getDisplayName() + " is sold out"));
             return true;
         }
