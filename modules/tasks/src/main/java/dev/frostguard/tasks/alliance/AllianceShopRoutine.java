@@ -7,7 +7,6 @@ import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.*;
 import dev.frostguard.engine.config.PriorityConfigResolver;
 import dev.frostguard.engine.diagnostics.DiagnosticSnapshotStore;
-import dev.frostguard.engine.service.TaskFailureIncidentService;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
@@ -132,34 +131,107 @@ public AllianceShopRoutine(AccountDescriptor profile, TpDailyTaskEnum tpDailyTas
         this.recurring = false;
     }
 
+private enum VisitProgress { INACTIVE, READY, FAILED_RETRY, PARTIAL_RETRY, WAITING_FUNDS, COMPLETED_SUCCESS, COMPLETED_RETRY }
+private enum VisitPhase { OPENING, SCANNING, PURCHASING, FINISHED }
+private VisitProgress visitProgress = VisitProgress.READY;
+private VisitPhase visitPhase = VisitPhase.OPENING;
+private int failedVisits;
+private int confirmedPurchases;
+private int failedActions;
+private boolean unaffordableOffers;
+private LocalDateTime deferredUntil;
+
 @Override
     protected void execute() {
-        hydrateConfiguration();
-
-        if (!reachShopAndReadCoins()) {
-            String snapshot = captureShopDiagnostic("shop-unconfirmed");
-            throw unknownOutcome("Could not navigate to Alliance Shop or read coins; " + snapshot);
-        }
-
-        if (!validateMinimumCoinsFlow()) {
-            logInfo(routineLogAllianceShopLine("Current coins below minimum threshold. Task ending."));
+        if (!Boolean.TRUE.equals(profile.getConfig(ConfigurationKeyEnum.ALLIANCE_SHOP_ENABLED_BOOL, Boolean.class))) {
+            visitProgress = VisitProgress.INACTIVE;
             setRecurring(false);
-            return;
+            clearSchedule();
+            throw new dev.frostguard.engine.error.TaskVisitIncompleteException("Alliance Shop disabled", null);
         }
-
         List<PriorityItemData> enabledPriorities = hydrateEnabledPriorities();
         if (enabledPriorities.isEmpty()) {
-            logWarning(routineLogAllianceShopLine("Zero enabled purchase priorities configured. Please enable items in the Alliance Shop ocrPreset."));
+            visitProgress = VisitProgress.INACTIVE;
             setRecurring(false);
-            return;
+            clearSchedule();
+            throw new dev.frostguard.engine.error.TaskVisitIncompleteException("No enabled shop items", null);
         }
+        if (deferredUntil != null && LocalDateTime.now().isBefore(deferredUntil)) {
+            scheduleNextVisit(deferredUntil);
+            throw new dev.frostguard.engine.error.TaskVisitIncompleteException(
+                    "Shop visit deferred until " + deferredUntil, null);
+        }
+        if (deferredUntil != null && !LocalDateTime.now().isBefore(deferredUntil)) {
+            failedVisits = 0;
+            deferredUntil = null;
+        }
+        confirmedPurchases = 0;
+        failedActions = 0;
+        unaffordableOffers = false;
+        visitPhase = VisitPhase.OPENING;
+        VisitPhase failedPhase = null;
+        RuntimeException failure = null;
+        try {
+            hydrateConfiguration();
+            if (!reachShopAndReadCoins()) {
+                throw unknownOutcome("Could not navigate to Alliance Shop or read coins; "
+                        + captureShopDiagnostic("shop-unconfirmed"));
+            }
+            if (validateMinimumCoinsFlow()) {
+                logPrioritiesFlow(enabledPriorities);
+                detectExpertUnlockFlow();
+                visitPhase = VisitPhase.SCANNING;
+                handlePurchases(enabledPriorities);
+            } else {
+                unaffordableOffers = true;
+            }
+        } catch (RuntimeException error) {
+            TaskControlSignals.rethrowControlSignal(error);
+            failure = error;
+            failedPhase = visitPhase;
+            if (failedActions == 0) failedActions++;
+        } finally {
+            visitPhase = VisitPhase.FINISHED;
+        }
+        if (failure == null) {
+            failedVisits = 0;
+            visitProgress = unaffordableOffers ? VisitProgress.WAITING_FUNDS : VisitProgress.COMPLETED_SUCCESS;
+        } else {
+            if (confirmedPurchases == 0) failedVisits++;
+            visitProgress = failedVisits >= 4 ? VisitProgress.COMPLETED_RETRY
+                    : confirmedPurchases > 0 ? VisitProgress.PARTIAL_RETRY : VisitProgress.FAILED_RETRY;
+        }
+        LocalDateTime next = nextVisitTime(visitProgress, LocalDateTime.now(),
+                dev.frostguard.vision.convert.GameTimeUtils.dailyResetTime());
+        if (visitProgress == VisitProgress.COMPLETED_SUCCESS || visitProgress == VisitProgress.COMPLETED_RETRY) {
+            deferredUntil = next;
+        }
+        scheduleNextVisit(next);
+        if (visitProgress == VisitProgress.WAITING_FUNDS) setRecurring(false);
+        String summary = "Visit " + visitProgress + "; confirmed purchases=" + confirmedPurchases
+                + "; failed actions=" + failedActions + "; failed visits=" + failedVisits
+                + "; phase=" + failedPhase + "; next=" + next;
+        if (failure != null) {
+            logWarning(routineLogAllianceShopLine(summary));
+            throw new dev.frostguard.engine.error.TaskVisitIncompleteException(failure.getMessage(), failure);
+        }
+        logInfo(routineLogAllianceShopLine(summary));
+        if (visitProgress == VisitProgress.WAITING_FUNDS) {
+            throw new dev.frostguard.engine.error.TaskVisitIncompleteException("Waiting for sufficient coins", null);
+        }
+    }
 
-        logPrioritiesFlow(enabledPriorities);
-        detectExpertUnlockFlow();
-        handlePurchases(enabledPriorities);
+private static LocalDateTime nextVisitTime(VisitProgress progress, LocalDateTime now, LocalDateTime reset) {
+        return switch (progress) {
+            case COMPLETED_SUCCESS, COMPLETED_RETRY -> reset.plusMinutes(1);
+            case WAITING_FUNDS, FAILED_RETRY, PARTIAL_RETRY -> now.plusMinutes(5);
+            default -> throw new IllegalStateException("Cannot schedule shop progress " + progress);
+        };
+    }
 
-        setRecurring(false);
-
+private void scheduleNextVisit(LocalDateTime next) {
+        reschedule(next);
+        setRecurring(true);
     }
 
 @Override
@@ -172,7 +244,7 @@ public AllianceShopRoutine(AccountDescriptor profile, TpDailyTaskEnum tpDailyTas
         return false;
     }
 
-private enum BuyResult {
+enum BuyResult {
 
         PURCHASED,
 
@@ -183,7 +255,7 @@ private enum BuyResult {
         ERROR
     }
 
-private static class PriceCheck {
+static class PriceCheck {
         private final BuyResult outcome;
         private final int price;
         private final int availableQuantity;
@@ -216,14 +288,16 @@ private static class PriceCheck {
         }
     }
 
-private static final class UnknownShopOutcome extends IllegalStateException {
+private static class UnknownShopOutcome extends IllegalStateException {
         UnknownShopOutcome(String message) { super(message); }
     }
 
+private static final class UnconfirmedPurchase extends UnknownShopOutcome {
+        UnconfirmedPurchase(String message) { super(message); }
+        UnconfirmedPurchase(String message, Throwable cause) { super(message); initCause(cause); }
+    }
+
 IllegalStateException unknownOutcome(String message) {
-        // Replace any stale future schedule with the scheduler's bounded failure retry.
-        reschedule(LocalDateTime.now().plus(TaskFailureIncidentService.DEFAULT_UNHANDLED_RETRY_DELAY));
-        setRecurring(true);
         return new UnknownShopOutcome(message);
     }
 
@@ -293,13 +367,13 @@ private boolean validateMinimumCoinsFlow() {
         return true;
     }
 
-private List<PriorityItemData> hydrateEnabledPriorities() {
+List<PriorityItemData> hydrateEnabledPriorities() {
         return PriorityConfigResolver.activeRankings(
                 profile,
                 ConfigurationKeyEnum.ALLIANCE_SHOP_PRIORITIES_STRING);
     }
 
-private void detectExpertUnlockFlow() {
+void detectExpertUnlockFlow() {
         ImageSearchResultData expertIcon = templateSearchHelper.locatePattern(
                 TemplatesEnum.ALLIANCE_SHOP_EXPERT_ICON,
                 SearchConfig.builder()
@@ -315,7 +389,7 @@ private void detectExpertUnlockFlow() {
         }
     }
 
-private PriceCheck validateItemPriceFlow(int cardIndex, AllianceShopItemEnum shopItem) {
+PriceCheck validateItemPriceFlow(int cardIndex, AllianceShopItemEnum shopItem) {
         Integer itemPrice = scanItemPrice(cardIndex, shopItem);
 
         if (itemPrice == null || itemPrice <= 0) {
@@ -362,7 +436,7 @@ private Integer scanAvailableQuantity(int cardIndex, AllianceShopItemEnum shopIt
         return availableQuantity;
     }
 
-private boolean reachShopAndReadCoins() {
+boolean reachShopAndReadCoins() {
         logDebug(routineLogAllianceShopLine("Moving to Alliance Shop..."));
 
         tapInside(ALLIANCE_BUTTON_TOP_LEFT_VALUE, ALLIANCE_BUTTON_BOTTOM_RIGHT_VALUE);
@@ -463,7 +537,8 @@ List<AllianceShopOfferPlanner.Offer> scanItemOffers(AllianceShopItemEnum item, A
         if (tab == AllianceShopItemEnum.Availability.WEEKLY && resolveFixedTemplate(item) != null) {
             int position = AllianceShopFixedSlot.find(item, candidate -> matchesItemAt(item, tab, candidate));
             if (position < 0) {
-                int soldOut = AllianceShopFixedSlot.find(item, candidate -> isSoldOutAt(item, candidate));
+                int soldOut = AllianceShopFixedSlot.find(item, candidate ->
+                        candidate == confirmedSoldOutPosition(item) && isSoldOutAt(item, candidate));
                 if (soldOut >= 0) return offers;
             }
             if (position < 0 || !scanOfferAt(item, tab, position, offers)) {
@@ -513,6 +588,21 @@ boolean matchesItemAt(AllianceShopItemEnum item, AllianceShopItemEnum.Availabili
         return templateSearchHelper.locatePattern(fixed, config).isFound();
     }
 
+int confirmedSoldOutPosition(AllianceShopItemEnum item) {
+        if (expertUnlocked) {
+            return AllianceShopFixedSlot.find(item, candidate -> true);
+        }
+        for (AllianceShopItemEnum anchor : List.of(AllianceShopItemEnum.MYTHIC_HERO_SHARDS,
+                AllianceShopItemEnum.PET_FOOD, AllianceShopItemEnum.PET_CHEST, AllianceShopItemEnum.TRANSFER_PASS)) {
+            if (anchor == item) continue;
+            int expertPosition = AllianceShopFixedSlot.find(anchor, candidate -> true);
+            if (matchesItemAt(anchor, AllianceShopItemEnum.Availability.WEEKLY, expertPosition - 1)) {
+                return AllianceShopFixedSlot.find(item, candidate -> true) - 1;
+            }
+        }
+        return -1;
+    }
+
 boolean isSoldOutAt(AllianceShopItemEnum item, int position) {
         return hasSoldOut(resolveItemArea(position), item);
     }
@@ -520,6 +610,7 @@ boolean isSoldOutAt(AllianceShopItemEnum item, int position) {
 void purchaseObservedOffer(AllianceShopItemEnum item, AllianceShopOfferPlanner.Offer offer) {
         int quantity = computeBuyQtyFlow(currentCoins, minCoins, offer.price(), offer.quantity());
         if (quantity <= 0) {
+            unaffordableOffers = true;
             logInfo(routineLogAllianceShopLine("Cannot afford " + item.getDisplayName() + " at " + offer.price()
                     + "; checking remaining offers."));
             return;
@@ -539,13 +630,15 @@ void purchaseObservedOffer(AllianceShopItemEnum item, AllianceShopOfferPlanner.O
         }
         quantity = computeBuyQtyFlow(currentCoins, minCoins, check.getPrice(), check.getAvailableQuantity());
         if (quantity <= 0) {
+            unaffordableOffers = true;
             logInfo(routineLogAllianceShopLine("No affordable quantity remains for " + item.getDisplayName()
                     + "; checking remaining offers."));
             return;
         }
-        if (!performPurchase(item, check.getPrice(), check.getAvailableQuantity(), quantity, offer.position())) {
-            throw offerUnknown(item, offer.tab());
-        }
+        visitPhase = VisitPhase.PURCHASING;
+        performPurchaseSafely(item, check.getPrice(), check.getAvailableQuantity(), quantity, offer.position());
+        visitPhase = VisitPhase.SCANNING;
+        confirmedPurchases++;
         StatisticsService.obtain().addToCounter(profile, "Alliance Shop Purchases", 1);
     }
 
@@ -556,20 +649,42 @@ private IllegalStateException offerUnknown(AllianceShopItemEnum item, AllianceSh
     }
 
 void handlePriorityItem(AllianceShopItemEnum shopItem) {
-        try {
-            List<AllianceShopOfferPlanner.Offer> offers = new ArrayList<>();
-            for (AllianceShopItemEnum.Availability tab : resolveTabsForItem(shopItem)) {
+        List<AllianceShopOfferPlanner.Offer> offers = new ArrayList<>();
+        RuntimeException firstFailure = null;
+        for (AllianceShopItemEnum.Availability tab : resolveTabsForItem(shopItem)) {
+            try {
                 offers.addAll(scanItemOffers(shopItem, tab));
+            } catch (RuntimeException failure) {
+                TaskControlSignals.rethrowControlSignal(failure);
+                failedActions++;
+                if (firstFailure == null) firstFailure = failure;
+                logWarning(routineLogAllianceShopLine("Could not inspect " + shopItem.getDisplayName()
+                        + " in " + tab + "; continuing: " + failure.getMessage()));
             }
-            for (AllianceShopOfferPlanner.Offer offer : AllianceShopOfferPlanner.prioritize(offers)) {
+        }
+        if (firstFailure != null) {
+            if (firstFailure instanceof UnknownShopOutcome) throw firstFailure;
+            throw unknownOutcome("Alliance Shop scan failed for " + shopItem.getDisplayName()
+                    + "; cause=" + firstFailure.getClass().getSimpleName() + "; " + captureShopDiagnostic("visit-error"));
+        }
+        for (AllianceShopOfferPlanner.Offer offer : AllianceShopOfferPlanner.prioritize(offers)) {
+            try {
                 purchaseObservedOffer(shopItem, offer);
+            } catch (UnconfirmedPurchase failure) {
+                failedActions++;
+                throw failure;
+            } catch (RuntimeException failure) {
+                TaskControlSignals.rethrowControlSignal(failure);
+                failedActions++;
+                if (firstFailure == null) firstFailure = failure;
+                logWarning(routineLogAllianceShopLine("Could not process offer; continuing: " + failure.getMessage()));
             }
-        } catch (RuntimeException failure) {
-            TaskControlSignals.rethrowControlSignal(failure);
-            if (failure instanceof UnknownShopOutcome) throw failure;
+        }
+        if (firstFailure != null) {
+            if (firstFailure instanceof UnknownShopOutcome) throw firstFailure;
             String snapshot = captureShopDiagnostic("visit-error");
             throw unknownOutcome("Alliance Shop failed while processing " + shopItem.getDisplayName()
-                    + "; cause=" + failure.getClass().getSimpleName() + "; " + snapshot);
+                    + "; cause=" + firstFailure.getClass().getSimpleName() + "; " + snapshot);
         }
     }
 
@@ -590,8 +705,8 @@ static int computeBuyQtyFlow(int currentCoins, int minCoins, int itemPrice, int 
         return Math.max(0, Math.min(availableQuantity, affordable));
     }
 
-static boolean coinsConfirmPurchase(Integer observedCoins, int expectedCoins) {
-        return observedCoins != null && observedCoins == expectedCoins;
+static boolean coinsConfirmPurchase(Integer observedCoins, int previousCoins) {
+        return observedCoins != null && observedCoins < previousCoins;
     }
 
 private Integer readCoinsFromShopDetails() {
@@ -636,7 +751,6 @@ void switchToTabFlow(AllianceShopItemEnum.Availability tab) {
             throw new IllegalStateException("Cannot confirm an unspecified shop tab");
         }
         boolean today = tab == AllianceShopItemEnum.Availability.DAILY;
-        gridScrollOffset = 0;
         PointData topLeft = today ? TODAY_LABEL_TOP_LEFT : WEEK_LABEL_TOP_LEFT;
         PointData bottomRight = today ? TODAY_LABEL_BOTTOM_RIGHT : WEEK_LABEL_BOTTOM_RIGHT;
         String label = readStringValue(topLeft, bottomRight, OcrSettingsData.assembler()
@@ -648,9 +762,22 @@ void switchToTabFlow(AllianceShopItemEnum.Availability tab) {
             String snapshot = captureShopDiagnostic("tab-unconfirmed");
             throw unknownOutcome("Could not confirm selected " + expected + " tab; label=" + label + "; " + snapshot);
         }
-        if (today) {
-            swipe(SHOP_SCROLL_END, SHOP_SCROLL_START, SHOP_SCROLL_DURATION_MS);
-            sleepTask(SHOP_SCROLL_SETTLE_MS);
+        if (today) resetTodayToTop();
+        gridScrollOffset = 0;
+    }
+
+void resetTodayToTop() {
+        swipe(SHOP_SCROLL_START, SHOP_SCROLL_END, SHOP_SCROLL_DURATION_MS);
+        sleepTask(SHOP_SCROLL_SETTLE_MS);
+        var bottom = ImageConverter.toBufferedImage(captureShopFrame());
+        swipe(SHOP_SCROLL_END, SHOP_SCROLL_START, SHOP_SCROLL_DURATION_MS);
+        sleepTask(SHOP_SCROLL_SETTLE_MS);
+        var top = ImageConverter.toBufferedImage(captureShopFrame());
+        int displacement = AllianceShopViewport.scrollOffset(top, bottom);
+        int expectedDisplacement = expertUnlocked ? 235 : 114;
+        if (Math.abs(displacement - expectedDisplacement) > 3) {
+            throw unknownOutcome("Could not confirm Today returned to the top; displacement=" + displacement
+                    + "; " + captureShopDiagnostic("top-unconfirmed"));
         }
     }
 
@@ -696,7 +823,21 @@ private AreaData resolveCardArea(int cardNumber, int offsetX, int offsetY, int w
         return new AreaData(new PointData(x1, y1), new PointData(x2, y2));
     }
 
-private boolean performPurchase(
+void performPurchaseSafely(AllianceShopItemEnum item, int price, int available, int quantity, int position) {
+        try {
+            if (!performPurchase(item, price, available, quantity, position)) {
+                throw new UnconfirmedPurchase("Purchase outcome and balance are unconfirmed for " + item.getDisplayName());
+            }
+        } catch (UnconfirmedPurchase failure) {
+            throw failure;
+        } catch (RuntimeException failure) {
+            TaskControlSignals.rethrowControlSignal(failure);
+            throw new UnconfirmedPurchase("Purchase outcome and balance are unconfirmed for " + item.getDisplayName()
+                    + "; " + captureShopDiagnostic("purchase-outcome"), failure);
+        }
+    }
+
+boolean performPurchase(
             AllianceShopItemEnum shopItem,
             int itemPrice,
             int availableQuantity,
@@ -715,39 +856,41 @@ private boolean performPurchase(
         sleepTask(500);
         Integer observedCoins = readCoinsFromShopDetails();
         int expectedCoins = currentCoins - qty * itemPrice;
-        if (!coinsConfirmPurchase(observedCoins, expectedCoins)) {
+        if (!coinsConfirmPurchase(observedCoins, currentCoins)) {
             String snapshot = captureShopDiagnostic("purchase-outcome");
             logWarning(routineLogAllianceShopLine("Purchase outcome for " + shopItem.getDisplayName()
                     + " is unverified; expected coins=" + expectedCoins + ", observed=" + observedCoins
                     + ". Stopping purchases. " + snapshot));
             return false;
         }
+        int previousCoins = currentCoins;
         currentCoins = observedCoins;
 
-        logInfo(routineLogAllianceShopLine("Purchase confirmed by coin balance: " + qty + " of " + shopItem.getDisplayName() +
-                ". Remaining coins: " + currentCoins));
+        logInfo(routineLogAllianceShopLine("Purchase of " + shopItem.getDisplayName()
+                + " confirmed by balance decrease from " + previousCoins + " to " + currentCoins
+                + "; requested quantity=" + qty));
         return true;
     }
 
-private void handlePurchases(List<PriorityItemData> enabledPriorities) {
+void handlePurchases(List<PriorityItemData> enabledPriorities) {
+        RuntimeException firstFailure = null;
         for (PriorityItemData priority : enabledPriorities) {
-            if (hasReachedMinimumCoinsFlow()) {
-                logInfo(routineLogAllianceShopLine("Reached minimum coins threshold. Stopping purchases."));
-                return;
-            }
-
-            logInfo(routineLogAllianceShopLine("Processing priority " + priority.getPriority() + ": " + priority.getName()));
-
+            if (hasReachedMinimumCoinsFlow()) break;
             AllianceShopItemEnum shopItem = locateShopItemByIdentifier(priority.getIdentifier());
-            if (shopItem == null) {
-                logWarning(routineLogAllianceShopLine("Could not find shop item for identifier: " + priority.getIdentifier()));
-                continue;
+            if (shopItem != null) {
+                try {
+                    handlePriorityItem(shopItem);
+                } catch (UnconfirmedPurchase failure) {
+                    throw failure;
+                } catch (RuntimeException failure) {
+                    TaskControlSignals.rethrowControlSignal(failure);
+                    if (firstFailure == null) firstFailure = failure;
+                    logWarning(routineLogAllianceShopLine("Item could not be completed; checking other priorities: "
+                            + failure.getMessage()));
+                }
             }
-
-            handlePriorityItem(shopItem);
-
-            logInfo(routineLogAllianceShopLine("Concluded processing all tabs for: " + shopItem.getDisplayName()));
         }
+        if (firstFailure != null) throw firstFailure;
     }
 
 private void chooseQuantity(int qty) {
@@ -778,7 +921,7 @@ private Integer scanItemPrice(int cardIndex, AllianceShopItemEnum shopItem) {
         return itemPrice;
     }
 
-private boolean hasSoldOut(AreaData cardCoords, AllianceShopItemEnum shopItem) {
+boolean hasSoldOut(AreaData cardCoords, AllianceShopItemEnum shopItem) {
         ImageSearchResultData soldOutResult = templateSearchHelper.locatePattern(
                 TemplatesEnum.ALLIANCE_SHOP_SOLD_OUT,
                 SearchConfig.builder()

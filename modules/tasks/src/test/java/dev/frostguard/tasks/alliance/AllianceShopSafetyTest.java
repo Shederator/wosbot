@@ -57,9 +57,7 @@ class AllianceShopSafetyTest {
         routine.reschedule(before.plusDays(1));
         IllegalStateException failure = assertThrows(IllegalStateException.class,
                 () -> routine.handlePriorityItem(AllianceShopItemEnum.VIP_XP_100));
-        assertTrue(routine.isRecurring());
-        assertTrue(routine.getScheduled().isAfter(before.plusMinutes(4)));
-        assertTrue(routine.getScheduled().isBefore(LocalDateTime.now().plusMinutes(6)));
+        assertEquals(before.plusDays(1), routine.getScheduled());
         assertFalse(routine.purchaseAttempted);
         String message = failure.getMessage();
         int start = message.indexOf("logs/snapshot/allianceshop/");
@@ -86,11 +84,204 @@ class AllianceShopSafetyTest {
                 () -> routine.handlePriorityItem(AllianceShopItemEnum.PET_FOOD));
         assertTrue(failure.getMessage().contains("could not confirm Pet Food at either the expert or legacy position"));
         assertFalse(routine.purchaseAttempted);
-        assertTrue(routine.getScheduled().isAfter(LocalDateTime.now().plusMinutes(4)));
-        assertTrue(routine.getScheduled().isBefore(LocalDateTime.now().plusMinutes(6)));
         int start = failure.getMessage().indexOf("logs/snapshot/allianceshop/");
         assertTrue(start >= 0, failure.getMessage());
         assertNotNull(ImageIO.read(workspace.resolve(failure.getMessage().substring(start)).toFile()));
+    }
+
+    @Test
+    void soldOutOnAnotherCandidateDoesNotConfirmTheRequestedItem() throws Exception {
+        var routine = new FixedSlotRoutine(workspace) {
+            @Override boolean matchesItemAt(AllianceShopItemEnum item, Availability tab, int position) { return false; }
+            @Override boolean isSoldOutAt(AllianceShopItemEnum item, int position) { return position == 2; }
+        };
+        var expert = AllianceShopRoutine.class.getDeclaredField("expertUnlocked");
+        expert.setAccessible(true);
+        expert.setBoolean(routine, true);
+        assertThrows(IllegalStateException.class,
+                () -> routine.handlePriorityItem(AllianceShopItemEnum.PET_FOOD));
+        assertFalse(routine.purchaseAttempted);
+    }
+
+    @Test
+    void disabledShopDoesNotExecuteAQueuedRetry() {
+        var profile = new AccountDescriptor(7L, "Test", "1", true, 1L, 30L);
+        profile.setConfig(dev.frostguard.api.configs.ConfigurationKeyEnum.ALLIANCE_SHOP_ENABLED_BOOL, false);
+        var routine = new AllianceShopRoutine(profile, TpDailyTaskEnum.ALLIANCE_SHOP);
+        routine.setRecurring(true);
+        assertThrows(dev.frostguard.engine.error.TaskVisitIncompleteException.class, routine::execute);
+        assertFalse(routine.isRecurring());
+        assertNull(routine.getScheduled());
+    }
+
+    @Test
+    void failedVisitsRetryThenDeferAfterFourFailures() {
+        var profile = new AccountDescriptor(8L, "Test", "1", true, 1L, 30L);
+        profile.setConfig(dev.frostguard.api.configs.ConfigurationKeyEnum.ALLIANCE_SHOP_ENABLED_BOOL, true);
+        var routine = new ErrorRoutine(workspace) {
+            int openings;
+            @Override boolean reachShopAndReadCoins() { openings++; return false; }
+            @Override List<dev.frostguard.api.domain.PriorityItemData> hydrateEnabledPriorities() {
+                return List.of(new dev.frostguard.api.domain.PriorityItemData("VIP_XP_100", 1, true));
+            }
+        };
+        routine.setProfile(profile);
+        for (int attempt = 0; attempt < 4; attempt++) {
+            assertThrows(IllegalStateException.class, routine::execute);
+            assertTrue(routine.isRecurring());
+            if (attempt < 3) {
+                assertTrue(routine.getScheduled().isAfter(LocalDateTime.now().plusMinutes(4)));
+                assertTrue(routine.getScheduled().isBefore(LocalDateTime.now().plusMinutes(6)));
+            } else {
+                assertEquals(dev.frostguard.vision.convert.GameTimeUtils.dailyResetTime().plusMinutes(1), routine.getScheduled());
+            }
+        }
+        assertFalse(routine.purchaseAttempted);
+        LocalDateTime deferred = routine.getScheduled();
+        assertThrows(IllegalStateException.class, routine::execute);
+        assertEquals(4, routine.openings);
+        assertEquals(deferred, routine.getScheduled());
+    }
+
+    @Test
+    void failedItemDoesNotPreventTheProductionLoopCheckingLaterPriorities() throws Exception {
+        var routine = new ErrorRoutine(workspace) {
+            final List<AllianceShopItemEnum> seen = new ArrayList<>();
+            @Override void handlePriorityItem(AllianceShopItemEnum item) {
+                seen.add(item);
+                if (item == AllianceShopItemEnum.VIP_XP_100) throw unknownOutcome("weekly unavailable");
+            }
+        };
+        setInteger(routine, "currentCoins", 500);
+        setInteger(routine, "minCoins", 100);
+        var priorities = List.of(new dev.frostguard.api.domain.PriorityItemData("VIP_XP_100", 1, true),
+                new dev.frostguard.api.domain.PriorityItemData("VIP_XP_10", 2, true));
+        assertThrows(IllegalStateException.class, () -> routine.handlePurchases(priorities));
+        assertEquals(List.of(AllianceShopItemEnum.VIP_XP_100, AllianceShopItemEnum.VIP_XP_10), routine.seen);
+    }
+
+    @Test
+    void exceptionDuringPurchaseStopsRemainingOffersAndRetainsDiagnostic() {
+        var routine = new ErrorRoutine(workspace) {
+            int attempts;
+            @Override List<AllianceShopOfferPlanner.Offer> scanItemOffers(AllianceShopItemEnum item, Availability tab) {
+                return List.of(new AllianceShopOfferPlanner.Offer(tab, 1, 100, 1));
+            }
+            @Override void purchaseObservedOffer(AllianceShopItemEnum item, AllianceShopOfferPlanner.Offer offer) {
+                attempts++;
+                performPurchaseSafely(item, offer.price(), offer.quantity(), 1, offer.position());
+            }
+            @Override boolean performPurchase(AllianceShopItemEnum item, int price, int available, int quantity, int position) {
+                throw new IllegalStateException("balance read failed after confirmation");
+            }
+        };
+        IllegalStateException failure = assertThrows(IllegalStateException.class,
+                () -> routine.handlePriorityItem(AllianceShopItemEnum.VIP_XP_100));
+        assertTrue(failure.getMessage().contains("logs/snapshot/allianceshop/"));
+        assertEquals(1, routine.attempts);
+    }
+
+    @Test
+    void exhaustedShopSchedulesAfterResetAndIgnoresEarlyRetrigger() throws Exception {
+        var profile = new AccountDescriptor(9L, "Test", "1", true, 1L, 30L);
+        profile.setConfig(dev.frostguard.api.configs.ConfigurationKeyEnum.ALLIANCE_SHOP_ENABLED_BOOL, true);
+        var routine = new ErrorRoutine(workspace) {
+            int openings;
+            @Override boolean reachShopAndReadCoins() { openings++; return true; }
+            @Override void detectExpertUnlockFlow() { }
+            @Override List<dev.frostguard.api.domain.PriorityItemData> hydrateEnabledPriorities() {
+                return List.of(new dev.frostguard.api.domain.PriorityItemData("VIP_XP_100", 1, true));
+            }
+            @Override List<AllianceShopOfferPlanner.Offer> scanItemOffers(AllianceShopItemEnum item, Availability tab) {
+                return List.of();
+            }
+        };
+        routine.setProfile(profile);
+        setInteger(routine, "currentCoins", 1000000);
+        assertDoesNotThrow(routine::execute);
+        LocalDateTime reset = dev.frostguard.vision.convert.GameTimeUtils.dailyResetTime().plusMinutes(1);
+        assertEquals(reset, routine.getScheduled());
+        assertTrue(routine.isRecurring());
+        assertThrows(IllegalStateException.class, routine::execute);
+        assertEquals(1, routine.openings);
+        assertEquals(reset, routine.getScheduled());
+    }
+
+    @Test
+    void unaffordableOffersWaitForAllianceTechWithoutClaimingExhaustion() throws Exception {
+        var profile = new AccountDescriptor(10L, "Test", "1", true, 1L, 30L);
+        profile.setConfig(dev.frostguard.api.configs.ConfigurationKeyEnum.ALLIANCE_SHOP_ENABLED_BOOL, true);
+        var routine = new AllianceShopRoutine(profile, TpDailyTaskEnum.ALLIANCE_SHOP) {
+            int attempts;
+            @Override boolean reachShopAndReadCoins() { return true; }
+            @Override void detectExpertUnlockFlow() { }
+            @Override List<dev.frostguard.api.domain.PriorityItemData> hydrateEnabledPriorities() {
+                return List.of(new dev.frostguard.api.domain.PriorityItemData("VIP_XP_100", 1, true));
+            }
+            @Override List<AllianceShopOfferPlanner.Offer> scanItemOffers(AllianceShopItemEnum item, Availability tab) {
+                return List.of(new AllianceShopOfferPlanner.Offer(tab, 1, 1000, 1));
+            }
+            @Override boolean performPurchase(AllianceShopItemEnum item, int price, int available, int quantity, int position) {
+                attempts++;
+                return true;
+            }
+        };
+        routine.setProfile(profile);
+        setInteger(routine, "currentCoins", 500);
+        assertThrows(dev.frostguard.engine.error.TaskVisitIncompleteException.class, routine::execute);
+        assertFalse(routine.isRecurring());
+        assertTrue(routine.getScheduled().isAfter(LocalDateTime.now()));
+        assertEquals(0, routine.attempts);
+    }
+
+    @Test
+    void productionPriorityLoopBuysCheaperItemAfterUnaffordableOne() throws Exception {
+        var profile = new AccountDescriptor(11L, "Test", "1", true, 1L, 30L);
+        var routine = new AllianceShopRoutine(profile, TpDailyTaskEnum.ALLIANCE_SHOP) {
+            int purchases;
+            @Override List<AllianceShopOfferPlanner.Offer> scanItemOffers(AllianceShopItemEnum item, Availability tab) {
+                return List.of(new AllianceShopOfferPlanner.Offer(tab, 1,
+                        item == AllianceShopItemEnum.VIP_XP_100 ? 1000 : 200, 1));
+            }
+            @Override void switchToTabFlow(Availability tab) { }
+            @Override boolean matchesItemAt(AllianceShopItemEnum item, Availability tab, int position) { return true; }
+            @Override boolean hasSoldOut(dev.frostguard.api.domain.AreaData area, AllianceShopItemEnum item) { return false; }
+            @Override PriceCheck validateItemPriceFlow(int position, AllianceShopItemEnum item) {
+                return new PriceCheck(BuyResult.PURCHASED, 200, 1);
+            }
+            @Override boolean performPurchase(AllianceShopItemEnum item, int price, int available, int quantity, int position) {
+                try {
+                    purchases++;
+                    setInteger(this, "currentCoins", integer(this, "currentCoins") - price * quantity);
+                    return true;
+                } catch (Exception failure) {
+                    throw new IllegalStateException(failure);
+                }
+            }
+        };
+        setInteger(routine, "currentCoins", 500);
+        setInteger(routine, "minCoins", 100);
+        routine.handlePurchases(List.of(new dev.frostguard.api.domain.PriorityItemData("VIP_XP_100", 1, true),
+                new dev.frostguard.api.domain.PriorityItemData("VIP_XP_10", 2, true)));
+        assertEquals(2, routine.purchases);
+        assertEquals(100, integer(routine, "currentCoins"));
+    }
+
+    @Test
+    void noEnabledItemsKeepsTheShopInactiveWithoutOpeningIt() throws Exception {
+        var profile = new AccountDescriptor(12L, "Test", "1", true, 1L, 30L);
+        profile.setConfig(dev.frostguard.api.configs.ConfigurationKeyEnum.ALLIANCE_SHOP_ENABLED_BOOL, true);
+        var routine = new AllianceShopRoutine(profile, TpDailyTaskEnum.ALLIANCE_SHOP) {
+            int openings;
+            @Override boolean reachShopAndReadCoins() { openings++; return true; }
+            @Override List<dev.frostguard.api.domain.PriorityItemData> hydrateEnabledPriorities() { return List.of(); }
+        };
+        setInteger(routine, "currentCoins", 1000000);
+        routine.setRecurring(true);
+        assertThrows(dev.frostguard.engine.error.TaskVisitIncompleteException.class, routine::execute);
+        assertEquals(0, routine.openings);
+        assertFalse(routine.isRecurring());
+        assertNull(routine.getScheduled());
     }
 
     private static void setInteger(AllianceShopRoutine routine, String name, int value) throws Exception {
@@ -138,6 +329,7 @@ class AllianceShopSafetyTest {
 
     private static class SoldOutRoutine extends AllianceShopRoutine {
         int purchaseAttempts;
+        @Override int confirmedSoldOutPosition(AllianceShopItemEnum item) { return 4; }
         SoldOutRoutine() {
             super(new AccountDescriptor(6L, "Test", "1", true, 1L, 30L), TpDailyTaskEnum.ALLIANCE_SHOP);
         }

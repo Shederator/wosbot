@@ -32,11 +32,10 @@ class AllianceShopScrollFlowTest {
     void unchangedScreenRetainsDiagnosticAndSchedulesShortRetry() throws Exception {
         var frame = fixture("shop-today.png", false);
         var routine = new FrameRoutine(workspace, frame, frame);
-        routine.reschedule(LocalDateTime.now().plusDays(1));
+        LocalDateTime prior = LocalDateTime.now().plusDays(1);
+        routine.reschedule(prior);
         IllegalStateException failure = assertThrows(IllegalStateException.class, routine::scrollTodayToLastRow);
-        assertTrue(routine.isRecurring());
-        assertTrue(routine.getScheduled().isAfter(LocalDateTime.now().plusMinutes(4)));
-        assertTrue(routine.getScheduled().isBefore(LocalDateTime.now().plusMinutes(6)));
+        assertEquals(prior, routine.getScheduled());
         int start = failure.getMessage().indexOf("logs/snapshot/allianceshop/");
         assertTrue(start >= 0, failure.getMessage());
         Path snapshot = workspace.resolve(failure.getMessage().substring(start));
@@ -45,6 +44,28 @@ class AllianceShopScrollFlowTest {
         assertNotNull(saved);
         assertEquals(720, saved.getWidth());
         assertEquals(1280, saved.getHeight());
+    }
+
+    @Test
+    void failedReturnToTopIsRejectedAndRetainsDiagnostic() throws Exception {
+        var scrolled = fixture("shop-today-scrolled.png", false);
+        var routine = new FrameRoutine(workspace, scrolled, scrolled);
+        var expert = AllianceShopRoutine.class.getDeclaredField("expertUnlocked");
+        expert.setAccessible(true);
+        expert.setBoolean(routine, true);
+        IllegalStateException failure = assertThrows(IllegalStateException.class, routine::resetTodayToTop);
+        assertTrue(failure.getMessage().contains("top-unconfirmed"));
+        assertEquals(2, routine.swipes);
+    }
+
+    @Test
+    void resetFromBottomConfirmsMeasuredReturnToTop() throws Exception {
+        var routine = new FrameRoutine(workspace, fixture("shop-today-scrolled.png", false), fixture("shop-today.png", false));
+        var expert = AllianceShopRoutine.class.getDeclaredField("expertUnlocked");
+        expert.setAccessible(true);
+        expert.setBoolean(routine, true);
+        assertDoesNotThrow(routine::resetTodayToTop);
+        assertEquals(2, routine.swipes);
     }
 
     private static RawImageData fixture(String name, boolean invalid) throws IOException {

@@ -118,6 +118,61 @@ class TaskQueueFailureIncidentTest {
         assertTrue(diagnosticLog.contains("consecutiveFailures=1"));
     }
 
+    @Test
+    void handledIncompleteVisitKeepsTheTaskOwnedRetryTime() {
+        AccountDescriptor profile = new AccountDescriptor(null, "Handled " + UUID.randomUUID(), "0", false, 100L, 30L);
+        assertTrue(ProfileService.obtain().createAccount(profile));
+        DelayedTask task = new AlternatingFailureTask(profile);
+        LocalDateTime chosen = LocalDateTime.now().plusMinutes(2);
+        task.reschedule(chosen);
+        RecordingQueue queue = new RecordingQueue(profile);
+        queue.routeError(task, new dev.frostguard.engine.error.TaskVisitIncompleteException("visit incomplete", null));
+        assertEquals(chosen, task.getScheduled());
+    }
+
+    @Test
+    void incompleteVisitPersistsOnlyTheTaskChosenNextRun() {
+        AccountDescriptor profile = new AccountDescriptor(null, "Incomplete " + UUID.randomUUID(), "0", false, 100L, 30L);
+        assertTrue(ProfileService.obtain().createAccount(profile));
+        LocalDateTime chosen = LocalDateTime.now().plusMinutes(2).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        DelayedTask task = new DelayedTask(profile, TpDailyTaskEnum.INITIALIZE) {
+            @Override protected void execute() {
+                reschedule(chosen);
+                setRecurring(true);
+                throw new dev.frostguard.engine.error.TaskVisitIncompleteException("incomplete", null);
+            }
+        };
+        RecordingQueue queue = new RecordingQueue(profile);
+        queue.enqueue(task);
+        queue.runSchedulerTick();
+        var saved = dev.frostguard.data.repository.DailyTaskRepository.getRepository()
+                .findByAccountIdAndTaskType(profile.getId(), TpDailyTaskEnum.INITIALIZE);
+        assertEquals(chosen, saved.getNextRunAt());
+        org.junit.jupiter.api.Assertions.assertNull(saved.getPreviousRun());
+        assertEquals(chosen, task.getScheduled());
+    }
+
+    @Test
+    void inactiveVisitDoesNotRecordCompletionOrRemainQueued() {
+        AccountDescriptor profile = new AccountDescriptor(null, "Inactive " + UUID.randomUUID(), "0", false, 100L, 30L);
+        assertTrue(ProfileService.obtain().createAccount(profile));
+        DelayedTask task = new DelayedTask(profile, TpDailyTaskEnum.INITIALIZE) {
+            @Override protected void execute() {
+                clearSchedule();
+                setRecurring(false);
+                throw new dev.frostguard.engine.error.TaskVisitIncompleteException("inactive", null);
+            }
+        };
+        RecordingQueue queue = new RecordingQueue(profile);
+        queue.enqueue(task);
+        queue.runSchedulerTick();
+        var saved = dev.frostguard.data.repository.DailyTaskRepository.getRepository()
+                .findByAccountIdAndTaskType(profile.getId(), TpDailyTaskEnum.INITIALIZE);
+        if (saved != null) org.junit.jupiter.api.Assertions.assertNull(saved.getPreviousRun());
+        org.junit.jupiter.api.Assertions.assertNull(task.getScheduled());
+        assertFalse(task.isRecurring());
+    }
+
     private static void runDue(RecordingQueue queue, AlternatingFailureTask task) {
         task.reschedule(LocalDateTime.now().minusSeconds(1));
         queue.runSchedulerTick();

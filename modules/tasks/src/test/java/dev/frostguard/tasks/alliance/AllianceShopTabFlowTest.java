@@ -19,14 +19,26 @@ class AllianceShopTabFlowTest {
     }
 
     @Test
-    void unknownOutcomeClearsOldFutureScheduleForBoundedFailureRetry() {
+    void detectingUnknownOutcomeDoesNotRescheduleInsideTheVisit() {
         var routine = new TabRoutine();
-        routine.reschedule(LocalDateTime.now().plusDays(1));
+        LocalDateTime prior = LocalDateTime.now().plusDays(1);
+        routine.reschedule(prior);
         IllegalStateException failure = routine.unknownOutcome("unconfirmed tab");
         assertEquals("unconfirmed tab", failure.getMessage());
-        assertTrue(routine.isRecurring());
-        assertTrue(routine.getScheduled().isAfter(LocalDateTime.now().plusMinutes(4)));
-        assertTrue(routine.getScheduled().isBefore(LocalDateTime.now().plusMinutes(6)));
+        assertEquals(prior, routine.getScheduled());
+    }
+
+    @Test
+    void failedWeeklyScanStillChecksTodayWithoutBuyingAtAnUnverifiedPriceOrder() {
+        var routine = new TabRoutine() {
+            @Override List<AllianceShopOfferPlanner.Offer> scanItemOffers(AllianceShopItemEnum item, Availability tab) {
+                actions.add("scan " + tab);
+                if (tab == Availability.WEEKLY) throw unknownOutcome("weekly navigation failed");
+                return List.of(new AllianceShopOfferPlanner.Offer(tab, 1, 100, 1));
+            }
+        };
+        assertThrows(IllegalStateException.class, () -> routine.handlePriorityItem(AllianceShopItemEnum.VIP_XP_100));
+        assertEquals(List.of("scan WEEKLY", "scan DAILY"), routine.actions);
     }
 
     private static class TabRoutine extends AllianceShopRoutine {

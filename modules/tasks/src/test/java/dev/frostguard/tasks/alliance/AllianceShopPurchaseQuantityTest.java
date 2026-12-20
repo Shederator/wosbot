@@ -20,9 +20,9 @@ class AllianceShopPurchaseQuantityTest {
     }
 
     @Test
-    void confirmsAPurchaseOnlyWhenTheRereadBalanceMatches() {
-        assertTrue(AllianceShopRoutine.coinsConfirmPurchase(90, 90));
-        assertFalse(AllianceShopRoutine.coinsConfirmPurchase(100, 90));
-        assertFalse(AllianceShopRoutine.coinsConfirmPurchase(null, 90));
+    void confirmsAPurchaseOnlyWhenTheBalanceDecreases() {
+        assertTrue(AllianceShopRoutine.coinsConfirmPurchase(90, 100));
+        assertFalse(AllianceShopRoutine.coinsConfirmPurchase(100, 100));
+        assertFalse(AllianceShopRoutine.coinsConfirmPurchase(null, 100));
     }
 }
