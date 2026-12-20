@@ -284,6 +284,45 @@ class AllianceShopSafetyTest {
         assertNull(routine.getScheduled());
     }
 
+    @Test
+    void partialVisitsWithConfirmedPurchasesDoNotConsumeFailedVisitBudget() throws Exception {
+        var profile = new AccountDescriptor(13L, "Test", "1", true, 1L, 30L);
+        profile.setConfig(dev.frostguard.api.configs.ConfigurationKeyEnum.ALLIANCE_SHOP_ENABLED_BOOL, true);
+        var diagnostic = new ErrorRoutine(workspace);
+        var routine = new AllianceShopRoutine(profile, TpDailyTaskEnum.ALLIANCE_SHOP) {
+            int purchases;
+            @Override boolean reachShopAndReadCoins() { return true; }
+            @Override void detectExpertUnlockFlow() { }
+            @Override List<dev.frostguard.api.domain.PriorityItemData> hydrateEnabledPriorities() {
+                return List.of(new dev.frostguard.api.domain.PriorityItemData("VIP_XP_100", 1, true),
+                        new dev.frostguard.api.domain.PriorityItemData("VIP_XP_10", 2, true));
+            }
+            @Override List<AllianceShopOfferPlanner.Offer> scanItemOffers(AllianceShopItemEnum item, Availability tab) {
+                if (item == AllianceShopItemEnum.VIP_XP_10) throw new IllegalStateException("synthetic scan error");
+                return tab == Availability.WEEKLY ? List.of(new AllianceShopOfferPlanner.Offer(tab, 1, 200, 1)) : List.of();
+            }
+            @Override void switchToTabFlow(Availability tab) { }
+            @Override boolean matchesItemAt(AllianceShopItemEnum item, Availability tab, int position) { return true; }
+            @Override boolean hasSoldOut(dev.frostguard.api.domain.AreaData area, AllianceShopItemEnum item) { return false; }
+            @Override PriceCheck validateItemPriceFlow(int position, AllianceShopItemEnum item) {
+                return new PriceCheck(BuyResult.PURCHASED, 200, 1);
+            }
+            @Override boolean performPurchase(AllianceShopItemEnum item, int price, int available, int quantity, int position) {
+                purchases++;
+                return true;
+            }
+            @Override RawImageData captureShopDiagnosticFrame() { return diagnostic.captureShopDiagnosticFrame(); }
+            @Override DiagnosticSnapshotStore shopSnapshotStore() { return diagnostic.shopSnapshotStore(); }
+        };
+        for (int visit = 0; visit < 5; visit++) {
+            setInteger(routine, "currentCoins", 500);
+            assertThrows(dev.frostguard.engine.error.TaskVisitIncompleteException.class, routine::execute);
+            assertTrue(routine.getScheduled().isAfter(LocalDateTime.now().plusMinutes(4)));
+            assertTrue(routine.getScheduled().isBefore(LocalDateTime.now().plusMinutes(6)));
+        }
+        assertEquals(5, routine.purchases);
+    }
+
     private static void setInteger(AllianceShopRoutine routine, String name, int value) throws Exception {
         var field = AllianceShopRoutine.class.getDeclaredField(name);
         field.setAccessible(true);
