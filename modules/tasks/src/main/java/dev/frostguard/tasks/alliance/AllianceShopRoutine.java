@@ -15,6 +15,7 @@ import dev.frostguard.tasks.diagnostics.TaskControlSignals;
 import dev.frostguard.engine.service.StatisticsService;
 import dev.frostguard.vision.convert.RegexNumberParser;
 import dev.frostguard.vision.convert.ImageConverter;
+import dev.frostguard.vision.ocr.ResilientOcrExecutor;
 import java.awt.*;
 import java.util.EnumMap;
 import java.util.List;
@@ -26,87 +27,10 @@ import static dev.frostguard.api.configs.TemplatesEnum.*;
 
 public class AllianceShopRoutine extends DelayedTask {
 
-private static final PointData ALLIANCE_BUTTON_TOP_LEFT_VALUE = new PointData(493, 1187);
-
-private static final PointData ALLIANCE_BUTTON_BOTTOM_RIGHT_VALUE = new PointData(561, 1240);
-
-private static final PointData SHOP_DETAILS_TOP_LEFT_VALUE = new PointData(580, 30);
-
-private static final PointData SHOP_DETAILS_BOTTOM_RIGHT_VALUE = new PointData(670, 50);
-
-private static final PointData COINS_TOP_LEFT_VALUE = new PointData(272, 257);
-
-private static final PointData COINS_BOTTOM_RIGHT_VALUE = new PointData(443, 285);
-
-private static final PointData CLOSE_TOP_LEFT_VALUE = new PointData(270, 30);
-
-private static final PointData CLOSE_BOTTOM_RIGHT_VALUE = new PointData(280, 80);
-
-private static final PointData MAX_BUTTON_TOP_LEFT_LIMIT = new PointData(596, 690);
-
-private static final PointData MAX_BUTTON_BOTTOM_RIGHT_LIMIT = new PointData(626, 717);
-
-private static final PointData PLUS_BUTTON_TOP_LEFT_VALUE = new PointData(397, 691);
-
-private static final PointData PLUS_BUTTON_BOTTOM_RIGHT_VALUE = new PointData(425, 716);
-
-private static final PointData CONFIRM_BUTTON_TOP_LEFT_VALUE = new PointData(330, 815);
-
-private static final PointData CONFIRM_BUTTON_BOTTOM_RIGHT_VALUE = new PointData(420, 840);
-
-private static final PointData WEEKLY_TAB_TOP_LEFT_VALUE = new PointData(450, 1233);
-
-private static final PointData WEEKLY_TAB_BOTTOM_RIGHT_VALUE = new PointData(590, 1263);
-
-private static final PointData DAILY_TAB_TOP_LEFT_VALUE = new PointData(150, 1233);
-
-private static final PointData DAILY_TAB_BOTTOM_RIGHT_VALUE = new PointData(290, 1263);
-
-private static final PointData TODAY_LABEL_TOP_LEFT = new PointData(150, 1220);
-private static final PointData TODAY_LABEL_BOTTOM_RIGHT = new PointData(290, 1270);
-private static final PointData WEEK_LABEL_TOP_LEFT = new PointData(450, 1220);
-private static final PointData WEEK_LABEL_BOTTOM_RIGHT = new PointData(590, 1270);
-
-private static final int GRID_START_X_VALUE = 27;
-
-private static final int GRID_START_Y_VALUE = 192;
-
-private static final int ITEM_WIDTH_VALUE = 215;
-
-private static final int ITEM_HEIGHT_VALUE = 266;
-
-private static final int SPACING_X_VALUE = 5;
-
-private static final int SPACING_Y_VALUE = 19;
-
-private static final int EXPERT_Y_OFFSET_VALUE = 121;
-
-private static final int CARDS_PER_ROW_VALUE = 3;
-
-private static final int VISIBLE_CARD_POSITIONS = 9;
-private static final int TOTAL_DAILY_CARD_POSITIONS = 12;
-private static final int SHOP_SCROLL_DURATION_MS = 500;
-private static final int SHOP_SCROLL_SETTLE_MS = 500;
-private static final PointData SHOP_SCROLL_START = new PointData(360, 1050);
-private static final PointData SHOP_SCROLL_END = new PointData(360, 623);
-
-private static final int PRICE_OFFSET_X_VALUE = 54;
-
-private static final int PRICE_OFFSET_Y_VALUE = 210;
-
-private static final int PRICE_WIDTH_VALUE = 158;
-
-private static final int PRICE_HEIGHT_VALUE = 48;
-
-private static final int QUANTITY_OFFSET_X_VALUE = 65;
-
-private static final int QUANTITY_OFFSET_Y_VALUE = 165;
-
-private static final int QUANTITY_WIDTH_VALUE = 100;
-
-private static final int QUANTITY_HEIGHT_VALUE = 35;
+private static final AllianceShopLayout LAYOUT = AllianceShopLayout.STANDARD;
 
 private static final int THRESHOLD_SHOP_BUTTON_VALUE = 90;
+private static final int THRESHOLD_ITEM_MATCH_VALUE = 90;
 
 private static final int DISCOUNT_TOLERANCE_VALUE = 4;
 
@@ -136,6 +60,8 @@ private enum TodayViewport { UNKNOWN, TOP, BOTTOM }
 public AllianceShopRoutine(AccountDescriptor profile, TpDailyTaskEnum tpDailyTask) {
         super(profile, tpDailyTask);
         this.recurring = false;
+        this.inventoryIntegerReader = new ResilientOcrExecutor<>(provider.reusingLastFrame());
+        this.inventoryStringReader = new ResilientOcrExecutor<>(provider.reusingLastFrame());
     }
 
 private enum VisitProgress { INACTIVE, READY, FAILED_RETRY, PARTIAL_RETRY, WAITING_FUNDS, COMPLETED_SUCCESS, COMPLETED_RETRY }
@@ -147,6 +73,10 @@ private int confirmedPurchases;
 private int failedActions;
 private boolean unaffordableOffers;
 private LocalDateTime deferredUntil;
+private ResilientOcrExecutor<Integer> inventoryIntegerReader;
+private ResilientOcrExecutor<String> inventoryStringReader;
+private RawImageData inventoryFrame;
+private RawImageData selectedTabFrame;
 
 @Override
     protected void execute() {
@@ -220,14 +150,25 @@ private LocalDateTime deferredUntil;
         String summary = "Visit " + visitProgress + "; confirmed purchases=" + confirmedPurchases
                 + "; failed actions=" + failedActions + "; failed visits=" + failedVisits
                 + "; phase=" + failedPhase + "; next=" + next;
-        if (failure != null) {
+        String incompleteReason = incompleteVisitReason(visitProgress, failure);
+        if (incompleteReason != null) {
             logWarning(routineLogAllianceShopLine(summary));
-            throw new dev.frostguard.engine.error.TaskVisitIncompleteException(failure.getMessage(), failure);
+        } else {
+            logInfo(routineLogAllianceShopLine(summary));
         }
-        logInfo(routineLogAllianceShopLine(summary));
-        if (visitProgress == VisitProgress.WAITING_FUNDS) {
-            throw new dev.frostguard.engine.error.TaskVisitIncompleteException("Waiting for sufficient coins", null);
+        if (incompleteReason != null) {
+            throw new dev.frostguard.engine.error.TaskVisitIncompleteException(incompleteReason, failure);
         }
+    }
+
+private static String incompleteVisitReason(VisitProgress progress, RuntimeException failure) {
+        if (failure != null) {
+            return failure.getMessage() == null ? "Alliance Shop visit failed" : failure.getMessage();
+        }
+        if (progress == VisitProgress.WAITING_FUNDS) {
+            return "Waiting for sufficient coins";
+        }
+        return null;
     }
 
 private static LocalDateTime nextVisitTime(VisitProgress progress, LocalDateTime now, LocalDateTime reset) {
@@ -419,7 +360,7 @@ PriceCheck validateItemPriceFlow(int cardIndex, AllianceShopItemEnum shopItem) {
 private Integer scanAvailableQuantity(int cardIndex, AllianceShopItemEnum shopItem) {
         AreaData quantityArea = resolveQuantityArea(cardIndex);
 
-        Integer availableQuantity = integerHelper.attemptRecognition(
+        Integer availableQuantity = inventoryIntegerReaderForCurrentFrame().attemptRecognition(
                 quantityArea.topLeft(),
                 quantityArea.bottomRight(),
                 RETRIES_OCR_VALUE,
@@ -444,14 +385,14 @@ private Integer scanAvailableQuantity(int cardIndex, AllianceShopItemEnum shopIt
 boolean reachShopAndReadCoins() {
         logDebug(routineLogAllianceShopLine("Moving to Alliance Shop..."));
 
-        tapInside(ALLIANCE_BUTTON_TOP_LEFT_VALUE, ALLIANCE_BUTTON_BOTTOM_RIGHT_VALUE);
+        tapInside(LAYOUT.navigation().allianceButton().asArea());
         sleepTask(3000);
 
 
         ImageSearchResultData shopButton = templateSearchHelper.locatePattern(
                 TemplatesEnum.ALLIANCE_SHOP_BUTTON,
                 SearchConfig.builder()
-                        .withThreshold(THRESHOLD_SHOP_BUTTON_VALUE)
+                .withThreshold(THRESHOLD_SHOP_BUTTON_VALUE)
                         .withMaxAttempts(RETRIES_SHOP_BUTTON_VALUE)
                         .build());
 
@@ -475,7 +416,7 @@ boolean reachShopAndReadCoins() {
     }
 
 private void dismissPurchaseDialog() {
-        tapInside(CLOSE_TOP_LEFT_VALUE, CLOSE_BOTTOM_RIGHT_VALUE, 3, 200);
+        tapInside(LAYOUT.navigation().closeButton().asArea(), 3, 200);
     }
 
 private void openUpPurchaseDialog(int cardIndex) {
@@ -501,7 +442,7 @@ private void hydrateConfiguration() {
     }
 
 private AreaData resolveQuantityArea(int cardNumber) {
-        return resolveCardArea(cardNumber, QUANTITY_OFFSET_X_VALUE, QUANTITY_OFFSET_Y_VALUE, QUANTITY_WIDTH_VALUE, QUANTITY_HEIGHT_VALUE);
+        return LAYOUT.cardArea(cardNumber, AllianceShopLayout.CardArea.QUANTITY, expertUnlocked, gridScrollOffset);
     }
 
 private TemplatesEnum resolveItemTemplate(AllianceShopItemEnum item) {
@@ -526,30 +467,36 @@ private TemplatesEnum resolveFixedTemplate(AllianceShopItemEnum item) {
     }
 
 private void confirmPurchaseFlow() {
-        tapInside(CONFIRM_BUTTON_TOP_LEFT_VALUE, CONFIRM_BUTTON_BOTTOM_RIGHT_VALUE, 1, 1000);
+        tapInside(LAYOUT.purchaseDialog().confirmButton().asArea(), 1, 1000);
     }
 
 AllianceShopTabInventory scanConfiguredOffersForTab(
         List<AllianceShopItemEnum> items, Map<AllianceShopItemEnum, Integer> priorities,
         AllianceShopItemEnum.Availability tab) {
+        selectedTabFrame = null;
         switchToTabFlow(tab);
         int cardCount = tab == AllianceShopItemEnum.Availability.DAILY
-                ? TOTAL_DAILY_CARD_POSITIONS : VISIBLE_CARD_POSITIONS;
+                ? LAYOUT.dailyCardCount() : LAYOUT.visibleCardCount();
         var inventory = new AllianceShopTabInventory(tab, cardCount);
         List<AllianceShopItemEnum> fixedItems = tab == AllianceShopItemEnum.Availability.WEEKLY
                 ? items.stream().filter(item -> resolveFixedTemplate(item) != null).toList()
                 : List.of();
         List<AllianceShopItemEnum> searchableItems = items.stream()
                 .filter(item -> !fixedItems.contains(item)).toList();
-
-        for (AllianceShopItemEnum item : fixedItems) {
-            scanFixedItemIntoInventory(inventory, item, priorities.get(item));
-        }
-        scanInventoryPositions(inventory, searchableItems, priorities, 1, VISIBLE_CARD_POSITIONS);
-        if (tab == AllianceShopItemEnum.Availability.DAILY) {
-            scrollTodayToLastRow();
-            scanInventoryPositions(inventory, searchableItems, priorities,
-                    VISIBLE_CARD_POSITIONS + 1, TOTAL_DAILY_CARD_POSITIONS);
+        inventoryFrame = selectedTabFrame;
+        try {
+            for (AllianceShopItemEnum item : fixedItems) {
+                scanFixedItemIntoInventory(inventory, item, priorities.get(item));
+            }
+            scanInventoryPositions(inventory, searchableItems, priorities, 1, LAYOUT.visibleCardCount());
+            if (tab == AllianceShopItemEnum.Availability.DAILY) {
+                inventoryFrame = scrollTodayToLastRow();
+                scanInventoryPositions(inventory, searchableItems, priorities,
+                        LAYOUT.visibleCardCount() + 1, LAYOUT.dailyCardCount());
+            }
+        } finally {
+            inventoryFrame = null;
+            selectedTabFrame = null;
         }
         long available = inventory.cards().stream()
                 .filter(card -> card.state() == AllianceShopTabInventory.State.AVAILABLE).count();
@@ -668,16 +615,21 @@ private RuntimeException purchaseInventory(AllianceShopTabInventory inventory, L
 boolean matchesItemAt(AllianceShopItemEnum item, AllianceShopItemEnum.Availability tab, int position) {
         TemplatesEnum template = resolveItemTemplate(item);
         if (template != null) {
-            return templateSearchHelper.locatePattern(template, SearchConfig.builder()
-                    .withMaxAttempts(RETRIES_ITEM_SEARCH_VALUE).withDelay(200L)
-                    .withArea(resolveItemArea(position)).build()).isFound();
+            return matchesTemplate(template, resolveItemArea(position));
         }
         if (tab != AllianceShopItemEnum.Availability.WEEKLY) return false;
         TemplatesEnum fixed = resolveFixedTemplate(item);
         if (fixed == null) return false;
-        SearchConfig config = SearchConfig.builder().withMaxAttempts(RETRIES_ITEM_SEARCH_VALUE)
-                .withDelay(200L).withArea(resolveItemArea(position)).build();
-        return templateSearchHelper.locatePattern(fixed, config).isFound();
+        return matchesTemplate(fixed, resolveItemArea(position));
+    }
+
+private boolean matchesTemplate(TemplatesEnum template, AreaData area) {
+        if (inventoryFrame != null) {
+            return emuManager.locatePattern(EMULATOR_NUMBER, inventoryFrame, template,
+                    area.topLeft(), area.bottomRight(), THRESHOLD_ITEM_MATCH_VALUE).isFound();
+        }
+        return templateSearchHelper.locatePattern(template, SearchConfig.builder()
+                .withMaxAttempts(RETRIES_ITEM_SEARCH_VALUE).withDelay(200L).withArea(area).build()).isFound();
     }
 
 int confirmedSoldOutPosition(AllianceShopItemEnum item) {
@@ -768,16 +720,16 @@ static boolean coinsConfirmPurchase(Integer observedCoins, int previousCoins) {
 
 private Integer readCoinsFromShopDetails() {
         logDebug(routineLogAllianceShopLine("Entering shop details to read coins..."));
-        tapInside(SHOP_DETAILS_TOP_LEFT_VALUE, SHOP_DETAILS_BOTTOM_RIGHT_VALUE, 1, 1000);
+        tapInside(LAYOUT.navigation().shopDetailsButton().asArea(), 1, 1000);
         Integer coins = scanCurrentCoins();
-        tapInside(CLOSE_TOP_LEFT_VALUE, CLOSE_BOTTOM_RIGHT_VALUE, 3, 200);
+        tapInside(LAYOUT.navigation().closeButton().asArea(), 3, 200);
         return coins;
     }
 
 private Integer scanCurrentCoins() {
         return integerHelper.attemptRecognition(
-                COINS_TOP_LEFT_VALUE,
-                COINS_BOTTOM_RIGHT_VALUE,
+                LAYOUT.navigation().coinBalance().topLeft(),
+                LAYOUT.navigation().coinBalance().bottomRight(),
                 RETRIES_OCR_VALUE,
                 200L,
 
@@ -790,14 +742,14 @@ private Integer scanCurrentCoins() {
     }
 
 private AreaData resolvePriceArea(int cardNumber) {
-        return resolveCardArea(cardNumber, PRICE_OFFSET_X_VALUE, PRICE_OFFSET_Y_VALUE, PRICE_WIDTH_VALUE, PRICE_HEIGHT_VALUE);
+        return LAYOUT.cardArea(cardNumber, AllianceShopLayout.CardArea.PRICE, expertUnlocked, gridScrollOffset);
     }
 
 void switchToTabFlow(AllianceShopItemEnum.Availability tab) {
         if (tab == selectedShopTab) return;
         switch (tab) {
-            case WEEKLY -> tapInside(WEEKLY_TAB_TOP_LEFT_VALUE, WEEKLY_TAB_BOTTOM_RIGHT_VALUE, 3, 200);
-            case DAILY -> tapInside(DAILY_TAB_TOP_LEFT_VALUE, DAILY_TAB_BOTTOM_RIGHT_VALUE, 3, 200);
+            case WEEKLY -> tapInside(LAYOUT.navigation().weekTab().touchArea().asArea(), 3, 200);
+            case DAILY -> tapInside(LAYOUT.navigation().todayTab().touchArea().asArea(), 3, 200);
             case BOTH -> {
 
 
@@ -809,11 +761,14 @@ void switchToTabFlow(AllianceShopItemEnum.Availability tab) {
             throw new IllegalStateException("Cannot confirm an unspecified shop tab");
         }
         boolean today = tab == AllianceShopItemEnum.Availability.DAILY;
-        PointData topLeft = today ? TODAY_LABEL_TOP_LEFT : WEEK_LABEL_TOP_LEFT;
-        PointData bottomRight = today ? TODAY_LABEL_BOTTOM_RIGHT : WEEK_LABEL_BOTTOM_RIGHT;
-        String label = readStringValue(topLeft, bottomRight, OcrSettingsData.assembler()
-                .textLayout(OcrSettingsData.TextLayout.SINGLE_LINE).build());
-        var frame = ImageConverter.toBufferedImage(captureShopFrame());
+        AllianceShopLayout.Tab selectedTab = today ? LAYOUT.navigation().todayTab() : LAYOUT.navigation().weekTab();
+        selectedTabFrame = captureShopFrame();
+        String label = inventoryStringReader.attemptRecognition(
+                selectedTab.labelArea().topLeft(), selectedTab.labelArea().bottomRight(),
+                RETRIES_OCR_VALUE, 200L,
+                OcrSettingsData.assembler().textLayout(OcrSettingsData.TextLayout.SINGLE_LINE).build(),
+                text -> text != null, text -> text);
+        var frame = ImageConverter.toBufferedImage(selectedTabFrame);
         String expected = today ? "Today" : "Week";
         if (label == null || !label.trim().equalsIgnoreCase(expected)
                 || !AllianceShopTabSelection.selected(frame, today)) {
@@ -821,20 +776,21 @@ void switchToTabFlow(AllianceShopItemEnum.Availability tab) {
             throw unknownOutcome("Could not confirm selected " + expected + " tab; label=" + label + "; " + snapshot);
         }
         if (today) {
-            resetTodayToTop();
+            selectedTabFrame = resetTodayToTop();
             todayViewport = TodayViewport.TOP;
         }
         gridScrollOffset = 0;
         selectedShopTab = tab;
     }
 
-void resetTodayToTop() {
-        swipe(SHOP_SCROLL_START, SHOP_SCROLL_END, SHOP_SCROLL_DURATION_MS);
-        sleepTask(SHOP_SCROLL_SETTLE_MS);
+RawImageData resetTodayToTop() {
+        swipe(LAYOUT.scrollGesture().top(), LAYOUT.scrollGesture().bottom(), LAYOUT.scrollGesture().durationMs());
+        sleepTask(LAYOUT.scrollGesture().settleMs());
         var bottom = ImageConverter.toBufferedImage(captureShopFrame());
-        swipe(SHOP_SCROLL_END, SHOP_SCROLL_START, SHOP_SCROLL_DURATION_MS);
-        sleepTask(SHOP_SCROLL_SETTLE_MS);
-        var top = ImageConverter.toBufferedImage(captureShopFrame());
+        swipe(LAYOUT.scrollGesture().bottom(), LAYOUT.scrollGesture().top(), LAYOUT.scrollGesture().durationMs());
+        sleepTask(LAYOUT.scrollGesture().settleMs());
+        RawImageData topFrame = captureShopFrame();
+        var top = ImageConverter.toBufferedImage(topFrame);
         int displacement = AllianceShopViewport.scrollOffset(top, bottom);
         if (displacement <= 0) {
             throw unknownOutcome("Could not confirm Today returned to the top; displacement=" + displacement
@@ -842,14 +798,19 @@ void resetTodayToTop() {
         }
         todayViewport = TodayViewport.TOP;
         gridScrollOffset = 0;
+        return topFrame;
     }
 
-void scrollTodayToLastRow() {
-        if (todayViewport == TodayViewport.BOTTOM) return;
-        var before = ImageConverter.toBufferedImage(captureShopFrame());
-        swipe(SHOP_SCROLL_START, SHOP_SCROLL_END, SHOP_SCROLL_DURATION_MS);
-        sleepTask(SHOP_SCROLL_SETTLE_MS);
-        var after = ImageConverter.toBufferedImage(captureShopFrame());
+RawImageData scrollTodayToLastRow() {
+        if (todayViewport == TodayViewport.BOTTOM) {
+            return inventoryFrame != null ? inventoryFrame : captureShopFrame();
+        }
+        RawImageData beforeFrame = inventoryFrame != null ? inventoryFrame : captureShopFrame();
+        var before = ImageConverter.toBufferedImage(beforeFrame);
+        swipe(LAYOUT.scrollGesture().top(), LAYOUT.scrollGesture().bottom(), LAYOUT.scrollGesture().durationMs());
+        sleepTask(LAYOUT.scrollGesture().settleMs());
+        RawImageData afterFrame = captureShopFrame();
+        var after = ImageConverter.toBufferedImage(afterFrame);
         int offset = AllianceShopViewport.scrollOffset(before, after);
         if (offset <= 0) {
             String snapshot = captureShopDiagnostic("scroll-unconfirmed");
@@ -857,19 +818,20 @@ void scrollTodayToLastRow() {
         }
         gridScrollOffset = offset;
         todayViewport = TodayViewport.BOTTOM;
-        if (resolveItemArea(TOTAL_DAILY_CARD_POSITIONS).bottomRight().getY() > 1207) {
+        if (resolveItemArea(LAYOUT.dailyCardCount()).bottomRight().getY() > LAYOUT.lastRowBottomLimit()) {
             String snapshot = captureShopDiagnostic("last-row-incomplete");
             throw unknownOutcome("Today shop last row is not fully visible; " + snapshot);
         }
+        return afterFrame;
     }
 
 private void ensureTodayPositionVisible(int position) {
-        if (position > VISIBLE_CARD_POSITIONS) {
+        if (position > LAYOUT.visibleCardCount()) {
             scrollTodayToLastRow();
         } else if (todayViewport == TodayViewport.BOTTOM) {
             var before = ImageConverter.toBufferedImage(captureShopFrame());
-            swipe(SHOP_SCROLL_END, SHOP_SCROLL_START, SHOP_SCROLL_DURATION_MS);
-            sleepTask(SHOP_SCROLL_SETTLE_MS);
+            swipe(LAYOUT.scrollGesture().bottom(), LAYOUT.scrollGesture().top(), LAYOUT.scrollGesture().durationMs());
+            sleepTask(LAYOUT.scrollGesture().settleMs());
             var after = ImageConverter.toBufferedImage(captureShopFrame());
             if (AllianceShopViewport.scrollOffset(after, before) <= 0) {
                 throw unknownOutcome("Today shop could not return to the top; "
@@ -883,28 +845,7 @@ private void ensureTodayPositionVisible(int position) {
     }
 
 private AreaData resolveItemArea(int cardNumber) {
-        return resolveCardArea(cardNumber, 0, 0, ITEM_WIDTH_VALUE, ITEM_HEIGHT_VALUE);
-    }
-
-private AreaData resolveCardArea(int cardNumber, int offsetX, int offsetY, int width, int height) {
-        if (cardNumber < 1 || cardNumber > TOTAL_DAILY_CARD_POSITIONS) {
-            throw new IllegalArgumentException("Card number must be between 1 and " + TOTAL_DAILY_CARD_POSITIONS);
-        }
-
-        int expertOffset = expertUnlocked ? EXPERT_Y_OFFSET_VALUE : 0;
-
-        int row = (cardNumber - 1) / CARDS_PER_ROW_VALUE;
-        int col = (cardNumber - 1) % CARDS_PER_ROW_VALUE;
-
-        int cardX = GRID_START_X_VALUE + col * (ITEM_WIDTH_VALUE + SPACING_X_VALUE);
-        int cardY = GRID_START_Y_VALUE + expertOffset + row * (ITEM_HEIGHT_VALUE + SPACING_Y_VALUE) - gridScrollOffset;
-
-        int x1 = cardX + offsetX;
-        int y1 = cardY + offsetY;
-        int x2 = x1 + width;
-        int y2 = y1 + height;
-
-        return new AreaData(new PointData(x1, y1), new PointData(x2, y2));
+        return LAYOUT.cardArea(cardNumber, AllianceShopLayout.CardArea.ITEM, expertUnlocked, gridScrollOffset);
     }
 
 void performPurchaseSafely(AllianceShopItemEnum item, int price, int available, int quantity, int position) {
@@ -995,14 +936,14 @@ void handlePurchases(List<PriorityItemData> enabledPriorities) {
 
 private void chooseQuantity(int qty) {
         if (qty > 1) {
-            tapInside(PLUS_BUTTON_TOP_LEFT_VALUE, PLUS_BUTTON_BOTTOM_RIGHT_VALUE, qty - 1, 300);
+            tapInside(LAYOUT.purchaseDialog().addQuantityButton().asArea(), qty - 1, 300);
         }
     }
 
 private Integer scanItemPrice(int cardIndex, AllianceShopItemEnum shopItem) {
         AreaData priceArea = resolvePriceArea(cardIndex);
 
-        Integer itemPrice = integerHelper.attemptRecognition(
+        Integer itemPrice = inventoryIntegerReaderForCurrentFrame().attemptRecognition(
                 priceArea.topLeft(),
                 priceArea.bottomRight(),
                 RETRIES_OCR_VALUE,
@@ -1021,14 +962,21 @@ private Integer scanItemPrice(int cardIndex, AllianceShopItemEnum shopItem) {
         return itemPrice;
     }
 
+private ResilientOcrExecutor<Integer> inventoryIntegerReaderForCurrentFrame() {
+        return inventoryFrame == null ? integerHelper : inventoryIntegerReader;
+    }
+
 boolean hasSoldOut(AreaData cardCoords, AllianceShopItemEnum shopItem) {
-        ImageSearchResultData soldOutResult = templateSearchHelper.locatePattern(
-                TemplatesEnum.ALLIANCE_SHOP_SOLD_OUT,
-                SearchConfig.builder()
-                        .withMaxAttempts(RETRIES_SOLD_OUT_VALUE)
-                        .withDelay(100L)
-                        .withArea(cardCoords)
-                        .build());
+        ImageSearchResultData soldOutResult = inventoryFrame == null
+                ? templateSearchHelper.locatePattern(
+                        TemplatesEnum.ALLIANCE_SHOP_SOLD_OUT,
+                        SearchConfig.builder()
+                                .withMaxAttempts(RETRIES_SOLD_OUT_VALUE)
+                                .withDelay(100L)
+                                .withArea(cardCoords)
+                                .build())
+                : emuManager.locatePattern(EMULATOR_NUMBER, inventoryFrame, TemplatesEnum.ALLIANCE_SHOP_SOLD_OUT,
+                        cardCoords.topLeft(), cardCoords.bottomRight(), THRESHOLD_ITEM_MATCH_VALUE);
 
         if (soldOutResult.isFound()) {
             logInfo(routineLogAllianceShopLine("Item " + shopItem.getDisplayName() + " is sold out"));

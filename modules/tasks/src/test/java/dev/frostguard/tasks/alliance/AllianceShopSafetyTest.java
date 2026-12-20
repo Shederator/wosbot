@@ -101,7 +101,12 @@ class AllianceShopSafetyTest {
         profile.setConfig(dev.frostguard.api.configs.ConfigurationKeyEnum.ALLIANCE_SHOP_ENABLED_BOOL, true);
         var routine = new ErrorRoutine(workspace) {
             int openings;
+            int rescheduleCalls;
             @Override boolean reachShopAndReadCoins() { openings++; return false; }
+            @Override public void reschedule(LocalDateTime scheduledTime) {
+                rescheduleCalls++;
+                super.reschedule(scheduledTime);
+            }
             @Override List<dev.frostguard.api.domain.PriorityItemData> hydrateEnabledPriorities() {
                 return List.of(new dev.frostguard.api.domain.PriorityItemData("VIP_XP_100", 1, true));
             }
@@ -110,6 +115,7 @@ class AllianceShopSafetyTest {
         for (int attempt = 0; attempt < 4; attempt++) {
             assertThrows(IllegalStateException.class, routine::execute);
             assertTrue(routine.isRecurring());
+            assertEquals(attempt + 1, routine.rescheduleCalls);
             if (attempt < 3) {
                 assertTrue(routine.getScheduled().isAfter(LocalDateTime.now().plusMinutes(4)));
                 assertTrue(routine.getScheduled().isBefore(LocalDateTime.now().plusMinutes(6)));
@@ -121,6 +127,7 @@ class AllianceShopSafetyTest {
         LocalDateTime deferred = routine.getScheduled();
         assertThrows(IllegalStateException.class, routine::execute);
         assertEquals(4, routine.openings);
+        assertEquals(5, routine.rescheduleCalls);
         assertEquals(deferred, routine.getScheduled());
     }
 
