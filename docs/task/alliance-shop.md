@@ -11,9 +11,19 @@ The game clamps an overlong swipe at the list boundary and animates the cards
 into view. The routine measures viewport movement from overlapping image
 regions and verifies that the last row is fully visible; it does not require an
 exact displacement. Returning to the top uses the same overlong swipe in the
-opposite direction and confirms movement without an exact pixel target. Offers
-are compared by unit price within each configured item priority; item identity,
-price and stock are checked again before purchase.
+opposite direction and confirms movement without an exact pixel target.
+
+Each tab is inventoried independently. Today is inventoried first, scanning its
+top nine cards and then its last three after one swipe. The routine keeps a
+mirror for every position with its one-based row and column, recognized item,
+zero-based configured priority, price, quantity, and state (`AVAILABLE`,
+`INELIGIBLE`, `SOLD_OUT`, `PURCHASED`, `UNAFFORDABLE`, `UNKNOWN`, or
+`UNRECOGNIZED`). It processes Today offers by configured priority, then lowest
+price and position, before switching to Week. Week is then inventoried and
+processed the same way without scrolling. Before purchase, the routine
+revalidates item identity, price, and stock. It changes a card to `PURCHASED`
+only after the coin balance decreases. During purchase processing, the Today
+viewport moves only when the next card is outside the visible row group.
 
 Weekly-only Mythic Hero Shards, Pet Food, Pet Chest, and Transfer Pass use fixed
 candidate positions: 2, 3, 4, and 5 with expert, followed by legacy positions 1,
@@ -25,8 +35,8 @@ both chest states; legacy positions have synthetic-frame coverage only.
 
 Saved frames cover selected tab colors, fixed-item and VIP templates, and the
 measured Today scroll. A configured item has not yet been captured in the last
-row, and live account-log confirmation of the resulting purchases remains
-outstanding.
+row. Live account-log confirmation of the per-tab inventory and its position
+and state transitions remains outstanding.
 
 The task retries a visit with unresolved errors after five minutes, and defers
 after four visits without confirmed purchases until one minute after daily reset.

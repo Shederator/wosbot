@@ -7,6 +7,7 @@ import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.api.domain.PointData;
+import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 import dev.frostguard.vision.match.OpenCvPatternLocator;
 import org.junit.jupiter.api.BeforeAll;
 import dev.frostguard.engine.diagnostics.DiagnosticSnapshotStore;
@@ -29,34 +30,12 @@ class AllianceShopSafetyTest {
     }
 
     @Test
-    void unaffordableOffersDoNotBlockOtherTabsOrLowerPriorities() throws Exception {
-        var routine = new UnaffordableRoutine();
-        setInteger(routine, "currentCoins", 500);
-        setInteger(routine, "minCoins", 100);
-        routine.handlePriorityItem(AllianceShopItemEnum.VIP_XP_100);
-        routine.handlePriorityItem(AllianceShopItemEnum.VIP_XP_10);
-        assertEquals(List.of(Availability.WEEKLY, Availability.DAILY, Availability.WEEKLY, Availability.DAILY), routine.scanned);
-        assertEquals(500, integer(routine, "currentCoins"));
-    }
-
-    @Test
-    void continuesToCheaperLowerPriorityAfterUnaffordableItem() throws Exception {
-        var routine = new LowerPriorityRoutine();
-        setInteger(routine, "currentCoins", 500);
-        setInteger(routine, "minCoins", 100);
-        routine.handlePriorityItem(AllianceShopItemEnum.VIP_XP_100);
-        routine.handlePriorityItem(AllianceShopItemEnum.VIP_XP_10);
-        assertEquals(2, routine.eligibleLowerPriorityOffers);
-        assertEquals(500, integer(routine, "currentCoins"));
-    }
-
-    @Test
     void scanFailureRetainsCaptureAndSchedulesBoundedRetryWithoutPurchase() throws Exception {
         var routine = new ErrorRoutine(workspace);
         LocalDateTime before = LocalDateTime.now();
         routine.reschedule(before.plusDays(1));
         IllegalStateException failure = assertThrows(IllegalStateException.class,
-                () -> routine.handlePriorityItem(AllianceShopItemEnum.VIP_XP_100));
+                () -> routine.handlePurchases(List.of(new dev.frostguard.api.domain.PriorityItemData("VIP_XP_100", 1, true))));
         assertEquals(before.plusDays(1), routine.getScheduled());
         assertFalse(routine.purchaseAttempted);
         String message = failure.getMessage();
@@ -73,7 +52,9 @@ class AllianceShopSafetyTest {
     @Test
     void soldOutMarkerSkipsTheFixedChestWithoutNeedingItsAvailableImage() {
         var routine = new SoldOutRoutine();
-        assertTrue(routine.scanItemOffers(AllianceShopItemEnum.PET_CHEST, Availability.WEEKLY).isEmpty());
+        var inventory = routine.scanConfiguredOffersForTab(List.of(AllianceShopItemEnum.PET_CHEST),
+                java.util.Map.of(AllianceShopItemEnum.PET_CHEST, 0), Availability.WEEKLY);
+        assertEquals(AllianceShopTabInventory.State.SOLD_OUT, inventory.card(4).state());
         assertEquals(0, routine.purchaseAttempts);
     }
 
@@ -81,7 +62,7 @@ class AllianceShopSafetyTest {
     void unmatchedFixedSlotsRetryWithoutAttemptingPurchase() throws Exception {
         var routine = new FixedSlotRoutine(workspace);
         IllegalStateException failure = assertThrows(IllegalStateException.class,
-                () -> routine.handlePriorityItem(AllianceShopItemEnum.PET_FOOD));
+                () -> routine.handlePurchases(List.of(new dev.frostguard.api.domain.PriorityItemData("PET_FOOD", 1, true))));
         assertTrue(failure.getMessage().contains("could not confirm Pet Food at either the expert or legacy position"));
         assertFalse(routine.purchaseAttempted);
         int start = failure.getMessage().indexOf("logs/snapshot/allianceshop/");
@@ -99,7 +80,7 @@ class AllianceShopSafetyTest {
         expert.setAccessible(true);
         expert.setBoolean(routine, true);
         assertThrows(IllegalStateException.class,
-                () -> routine.handlePriorityItem(AllianceShopItemEnum.PET_FOOD));
+                () -> routine.handlePurchases(List.of(new dev.frostguard.api.domain.PriorityItemData("PET_FOOD", 1, true))));
         assertFalse(routine.purchaseAttempted);
     }
 
@@ -146,10 +127,20 @@ class AllianceShopSafetyTest {
     @Test
     void failedItemDoesNotPreventTheProductionLoopCheckingLaterPriorities() throws Exception {
         var routine = new ErrorRoutine(workspace) {
-            final List<AllianceShopItemEnum> seen = new ArrayList<>();
-            @Override void handlePriorityItem(AllianceShopItemEnum item) {
-                seen.add(item);
-                if (item == AllianceShopItemEnum.VIP_XP_100) throw unknownOutcome("weekly unavailable");
+            final List<Availability> scanned = new ArrayList<>();
+            final List<AllianceShopItemEnum> purchased = new ArrayList<>();
+            @Override AllianceShopTabInventory scanConfiguredOffersForTab(List<AllianceShopItemEnum> items,
+                    java.util.Map<AllianceShopItemEnum, Integer> priorities, Availability tab) {
+                scanned.add(tab);
+                var inventory = new AllianceShopTabInventory(tab, tab == Availability.DAILY ? 12 : 9);
+                inventory.fail(AllianceShopItemEnum.VIP_XP_100, 1, priorities.get(AllianceShopItemEnum.VIP_XP_100),
+                        unknownOutcome("VIP 100 recognition failed"));
+                inventory.observe(2, AllianceShopItemEnum.VIP_XP_10, priorities.get(AllianceShopItemEnum.VIP_XP_10),
+                        AllianceShopTabInventory.State.AVAILABLE, 200, 1);
+                return inventory;
+            }
+            @Override void purchaseObservedOffer(AllianceShopItemEnum item, AllianceShopOffer offer) {
+                purchased.add(item);
             }
         };
         setInteger(routine, "currentCoins", 500);
@@ -157,17 +148,24 @@ class AllianceShopSafetyTest {
         var priorities = List.of(new dev.frostguard.api.domain.PriorityItemData("VIP_XP_100", 1, true),
                 new dev.frostguard.api.domain.PriorityItemData("VIP_XP_10", 2, true));
         assertThrows(IllegalStateException.class, () -> routine.handlePurchases(priorities));
-        assertEquals(List.of(AllianceShopItemEnum.VIP_XP_100, AllianceShopItemEnum.VIP_XP_10), routine.seen);
+        assertEquals(List.of(Availability.DAILY, Availability.WEEKLY), routine.scanned);
+        assertEquals(List.of(AllianceShopItemEnum.VIP_XP_10, AllianceShopItemEnum.VIP_XP_10), routine.purchased);
     }
 
     @Test
     void exceptionDuringPurchaseStopsRemainingOffersAndRetainsDiagnostic() {
         var routine = new ErrorRoutine(workspace) {
             int attempts;
-            @Override List<AllianceShopOfferPlanner.Offer> scanItemOffers(AllianceShopItemEnum item, Availability tab) {
-                return List.of(new AllianceShopOfferPlanner.Offer(tab, 1, 100, 1));
+            @Override AllianceShopTabInventory scanConfiguredOffersForTab(List<AllianceShopItemEnum> items,
+                    java.util.Map<AllianceShopItemEnum, Integer> priorities, Availability tab) {
+                var inventory = new AllianceShopTabInventory(tab, tab == Availability.DAILY ? 12 : 9);
+                if (tab == Availability.DAILY) {
+                    inventory.observe(1, AllianceShopItemEnum.VIP_XP_100, priorities.get(AllianceShopItemEnum.VIP_XP_100),
+                            AllianceShopTabInventory.State.AVAILABLE, 100, 1);
+                }
+                return inventory;
             }
-            @Override void purchaseObservedOffer(AllianceShopItemEnum item, AllianceShopOfferPlanner.Offer offer) {
+            @Override void purchaseObservedOffer(AllianceShopItemEnum item, AllianceShopOffer offer) {
                 attempts++;
                 performPurchaseSafely(item, offer.price(), offer.quantity(), 1, offer.position());
             }
@@ -176,7 +174,7 @@ class AllianceShopSafetyTest {
             }
         };
         IllegalStateException failure = assertThrows(IllegalStateException.class,
-                () -> routine.handlePriorityItem(AllianceShopItemEnum.VIP_XP_100));
+                () -> routine.handlePurchases(List.of(new dev.frostguard.api.domain.PriorityItemData("VIP_XP_100", 1, true))));
         assertTrue(failure.getMessage().contains("logs/snapshot/allianceshop/"));
         assertEquals(1, routine.attempts);
     }
@@ -192,8 +190,10 @@ class AllianceShopSafetyTest {
             @Override List<dev.frostguard.api.domain.PriorityItemData> hydrateEnabledPriorities() {
                 return List.of(new dev.frostguard.api.domain.PriorityItemData("VIP_XP_100", 1, true));
             }
-            @Override List<AllianceShopOfferPlanner.Offer> scanItemOffers(AllianceShopItemEnum item, Availability tab) {
-                return List.of();
+            @Override void switchToTabFlow(Availability tab) { }
+            @Override AllianceShopTabInventory scanConfiguredOffersForTab(List<AllianceShopItemEnum> items,
+                    java.util.Map<AllianceShopItemEnum, Integer> priorities, Availability tab) {
+                return new AllianceShopTabInventory(tab, tab == Availability.DAILY ? 12 : 9);
             }
         };
         routine.setProfile(profile);
@@ -218,9 +218,16 @@ class AllianceShopSafetyTest {
             @Override List<dev.frostguard.api.domain.PriorityItemData> hydrateEnabledPriorities() {
                 return List.of(new dev.frostguard.api.domain.PriorityItemData("VIP_XP_100", 1, true));
             }
-            @Override List<AllianceShopOfferPlanner.Offer> scanItemOffers(AllianceShopItemEnum item, Availability tab) {
-                return List.of(new AllianceShopOfferPlanner.Offer(tab, 1, 1000, 1));
+            @Override AllianceShopTabInventory scanConfiguredOffersForTab(List<AllianceShopItemEnum> items,
+                    java.util.Map<AllianceShopItemEnum, Integer> priorities, Availability tab) {
+                var inventory = new AllianceShopTabInventory(tab, tab == Availability.DAILY ? 12 : 9);
+                if (tab == Availability.DAILY) {
+                    inventory.observe(1, AllianceShopItemEnum.VIP_XP_100, priorities.get(AllianceShopItemEnum.VIP_XP_100),
+                            AllianceShopTabInventory.State.AVAILABLE, 1000, 1);
+                }
+                return inventory;
             }
+            @Override void switchToTabFlow(Availability tab) { }
             @Override boolean performPurchase(AllianceShopItemEnum item, int price, int available, int quantity, int position) {
                 attempts++;
                 return true;
@@ -239,15 +246,23 @@ class AllianceShopSafetyTest {
         var profile = new AccountDescriptor(11L, "Test", "1", true, 1L, 30L);
         var routine = new AllianceShopRoutine(profile, TpDailyTaskEnum.ALLIANCE_SHOP) {
             int purchases;
-            @Override List<AllianceShopOfferPlanner.Offer> scanItemOffers(AllianceShopItemEnum item, Availability tab) {
-                return List.of(new AllianceShopOfferPlanner.Offer(tab, 1,
-                        item == AllianceShopItemEnum.VIP_XP_100 ? 1000 : 200, 1));
-            }
             @Override void switchToTabFlow(Availability tab) { }
+            @Override AllianceShopTabInventory scanConfiguredOffersForTab(List<AllianceShopItemEnum> items,
+                    java.util.Map<AllianceShopItemEnum, Integer> priorities, Availability tab) {
+                var inventory = new AllianceShopTabInventory(tab, tab == Availability.DAILY ? 12 : 9);
+                if (tab == Availability.DAILY) {
+                    inventory.observe(1, AllianceShopItemEnum.VIP_XP_100, priorities.get(AllianceShopItemEnum.VIP_XP_100),
+                            AllianceShopTabInventory.State.AVAILABLE, 1000, 1);
+                    inventory.observe(2, AllianceShopItemEnum.VIP_XP_10, priorities.get(AllianceShopItemEnum.VIP_XP_10),
+                            AllianceShopTabInventory.State.AVAILABLE, 200, 1);
+                }
+                return inventory;
+            }
             @Override boolean matchesItemAt(AllianceShopItemEnum item, Availability tab, int position) { return true; }
             @Override boolean hasSoldOut(dev.frostguard.api.domain.AreaData area, AllianceShopItemEnum item) { return false; }
             @Override PriceCheck validateItemPriceFlow(int position, AllianceShopItemEnum item) {
-                return new PriceCheck(BuyResult.PURCHASED, 200, 1);
+                return new PriceCheck(BuyResult.PURCHASED,
+                        item == AllianceShopItemEnum.VIP_XP_100 ? 1000 : 200, 1);
             }
             @Override boolean performPurchase(AllianceShopItemEnum item, int price, int available, int quantity, int position) {
                 try {
@@ -263,8 +278,8 @@ class AllianceShopSafetyTest {
         setInteger(routine, "minCoins", 100);
         routine.handlePurchases(List.of(new dev.frostguard.api.domain.PriorityItemData("VIP_XP_100", 1, true),
                 new dev.frostguard.api.domain.PriorityItemData("VIP_XP_10", 2, true)));
-        assertEquals(2, routine.purchases);
-        assertEquals(100, integer(routine, "currentCoins"));
+        assertEquals(1, routine.purchases);
+        assertEquals(300, integer(routine, "currentCoins"));
     }
 
     @Test
@@ -297,11 +312,18 @@ class AllianceShopSafetyTest {
                 return List.of(new dev.frostguard.api.domain.PriorityItemData("VIP_XP_100", 1, true),
                         new dev.frostguard.api.domain.PriorityItemData("VIP_XP_10", 2, true));
             }
-            @Override List<AllianceShopOfferPlanner.Offer> scanItemOffers(AllianceShopItemEnum item, Availability tab) {
-                if (item == AllianceShopItemEnum.VIP_XP_10) throw new IllegalStateException("synthetic scan error");
-                return tab == Availability.WEEKLY ? List.of(new AllianceShopOfferPlanner.Offer(tab, 1, 200, 1)) : List.of();
-            }
             @Override void switchToTabFlow(Availability tab) { }
+            @Override AllianceShopTabInventory scanConfiguredOffersForTab(List<AllianceShopItemEnum> items,
+                    java.util.Map<AllianceShopItemEnum, Integer> priorities, Availability tab) {
+                var inventory = new AllianceShopTabInventory(tab, tab == Availability.DAILY ? 12 : 9);
+                if (tab == Availability.WEEKLY) {
+                    inventory.observe(1, AllianceShopItemEnum.VIP_XP_100, priorities.get(AllianceShopItemEnum.VIP_XP_100),
+                            AllianceShopTabInventory.State.AVAILABLE, 200, 1);
+                }
+                inventory.fail(AllianceShopItemEnum.VIP_XP_10, 2, priorities.get(AllianceShopItemEnum.VIP_XP_10),
+                        unknownOutcome("synthetic scan error"));
+                return inventory;
+            }
             @Override boolean matchesItemAt(AllianceShopItemEnum item, Availability tab, int position) { return true; }
             @Override boolean hasSoldOut(dev.frostguard.api.domain.AreaData area, AllianceShopItemEnum item) { return false; }
             @Override PriceCheck validateItemPriceFlow(int position, AllianceShopItemEnum item) {
@@ -335,37 +357,6 @@ class AllianceShopSafetyTest {
         return (int) field.get(routine);
     }
 
-    private static class UnaffordableRoutine extends AllianceShopRoutine {
-        final List<Availability> scanned = new ArrayList<>();
-        UnaffordableRoutine() {
-            super(new AccountDescriptor(1L, "Test", "1", true, 1L, 30L), TpDailyTaskEnum.ALLIANCE_SHOP);
-        }
-        @Override List<AllianceShopOfferPlanner.Offer> scanItemOffers(AllianceShopItemEnum item, Availability tab) {
-            scanned.add(tab);
-            return List.of(new AllianceShopOfferPlanner.Offer(tab, 1, 1000, 1));
-        }
-        @Override void switchToTabFlow(Availability tab) { fail("Unaffordable offers must not be opened"); }
-    }
-
-    private static class LowerPriorityRoutine extends AllianceShopRoutine {
-        int eligibleLowerPriorityOffers;
-        LowerPriorityRoutine() {
-            super(new AccountDescriptor(3L, "Test", "1", true, 1L, 30L), TpDailyTaskEnum.ALLIANCE_SHOP);
-        }
-        @Override List<AllianceShopOfferPlanner.Offer> scanItemOffers(AllianceShopItemEnum item, Availability tab) {
-            return List.of(new AllianceShopOfferPlanner.Offer(tab, 1,
-                    item == AllianceShopItemEnum.VIP_XP_100 ? 1000 : 200, 1));
-        }
-        @Override void purchaseObservedOffer(AllianceShopItemEnum item, AllianceShopOfferPlanner.Offer offer) {
-            if (item == AllianceShopItemEnum.VIP_XP_100) {
-                super.purchaseObservedOffer(item, offer);
-            } else {
-                eligibleLowerPriorityOffers++;
-            }
-        }
-        @Override void switchToTabFlow(Availability tab) { fail("Unaffordable offers must not be opened"); }
-    }
-
     private static class SoldOutRoutine extends AllianceShopRoutine {
         int purchaseAttempts;
         @Override int confirmedSoldOutPosition(AllianceShopItemEnum item) { return 4; }
@@ -379,7 +370,7 @@ class AllianceShopSafetyTest {
         @Override boolean isSoldOutAt(AllianceShopItemEnum item, int position) {
             return match(position, TemplatesEnum.ALLIANCE_SHOP_SOLD_OUT.getTemplate());
         }
-        @Override void purchaseObservedOffer(AllianceShopItemEnum item, AllianceShopOfferPlanner.Offer offer) {
+        @Override void purchaseObservedOffer(AllianceShopItemEnum item, AllianceShopOffer offer) {
             purchaseAttempts++;
         }
         private boolean match(int position, String template) {
@@ -424,7 +415,7 @@ class AllianceShopSafetyTest {
         }
         @Override RawImageData captureShopDiagnosticFrame() { return diagnostic.captureShopDiagnosticFrame(); }
         @Override DiagnosticSnapshotStore shopSnapshotStore() { return diagnostic.shopSnapshotStore(); }
-        @Override void purchaseObservedOffer(AllianceShopItemEnum item, AllianceShopOfferPlanner.Offer offer) {
+        @Override void purchaseObservedOffer(AllianceShopItemEnum item, AllianceShopOffer offer) {
             purchaseAttempted = true;
         }
     }
@@ -436,10 +427,13 @@ class AllianceShopSafetyTest {
             super(new AccountDescriptor(2L, "Test", "1", true, 1L, 30L), TpDailyTaskEnum.ALLIANCE_SHOP);
             this.workspace = workspace;
         }
-        @Override List<AllianceShopOfferPlanner.Offer> scanItemOffers(AllianceShopItemEnum item, Availability tab) {
-            throw new IllegalStateException("synthetic scan failure");
+        @Override AllianceShopTabInventory scanConfiguredOffersForTab(List<AllianceShopItemEnum> items,
+                java.util.Map<AllianceShopItemEnum, Integer> priorities, Availability tab) {
+            String snapshot = TaskDiagnosticSnapshots.capture(this::captureShopDiagnosticFrame,
+                    "allianceshop", "visit-error", shopSnapshotStore());
+            throw unknownOutcome("synthetic scan failure; " + snapshot);
         }
-        @Override void purchaseObservedOffer(AllianceShopItemEnum item, AllianceShopOfferPlanner.Offer offer) {
+        @Override void purchaseObservedOffer(AllianceShopItemEnum item, AllianceShopOffer offer) {
             purchaseAttempted = true;
         }
         @Override RawImageData captureShopDiagnosticFrame() {
