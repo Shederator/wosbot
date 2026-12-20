@@ -6,13 +6,14 @@ identify the active tab. The measured samples assume the standard viewport.
 
 Week is assumed to contain at most nine visible cards. Today is assumed to have
 four rows: the first nine cards are scanned at the top, then the last three
-after a 427-pixel upward swipe and a 500 ms settle. The displacement is measured
-from overlapping image regions; an unconfirmed swipe or clipped last row causes
-a retry. The routine resets Today to the top before scanning or returning to an
-offer, first reaching the bottom then verifying the measured return to the top
-(235 pixels with expert; 114 without, the latter not yet verified by a real frame). Offers
-are compared by unit price within each configured item priority;
-item identity, price and stock are checked again before purchase.
+after a 427-pixel swipe (about one and a half card heights) and a 500 ms settle.
+The game clamps an overlong swipe at the list boundary and animates the cards
+into view. The routine measures viewport movement from overlapping image
+regions and verifies that the last row is fully visible; it does not require an
+exact displacement. Returning to the top uses the same overlong swipe in the
+opposite direction and confirms movement without an exact pixel target. Offers
+are compared by unit price within each configured item priority; item identity,
+price and stock are checked again before purchase.
 
 Weekly-only Mythic Hero Shards, Pet Food, Pet Chest, and Transfer Pass use fixed
 candidate positions: 2, 3, 4, and 5 with expert, followed by legacy positions 1,

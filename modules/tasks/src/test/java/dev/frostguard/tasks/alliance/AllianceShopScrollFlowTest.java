@@ -5,9 +5,12 @@ import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.diagnostics.DiagnosticSnapshotStore;
+import dev.frostguard.vision.convert.ImageConverter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import javax.imageio.ImageIO;
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -68,8 +71,39 @@ class AllianceShopScrollFlowTest {
         assertEquals(2, routine.swipes);
     }
 
+    @Test
+    void resetFromBottomAcceptsGameClampedDistanceBeyondMeasuredFixture() throws Exception {
+        var top = fixture("shop-today.png", false);
+        var bottom = fixtureWithAdditionalScroll("shop-today-scrolled.png", 14);
+        assertEquals(249, AllianceShopViewport.scrollOffset(
+                ImageConverter.toBufferedImage(top), ImageConverter.toBufferedImage(bottom)));
+        var routine = new FrameRoutine(workspace, bottom, top);
+        var expert = AllianceShopRoutine.class.getDeclaredField("expertUnlocked");
+        expert.setAccessible(true);
+        expert.setBoolean(routine, true);
+
+        assertDoesNotThrow(routine::resetTodayToTop);
+        assertEquals(2, routine.swipes);
+    }
+
     private static RawImageData fixture(String name, boolean invalid) throws IOException {
         var image = ImageIO.read(Objects.requireNonNull(AllianceShopScrollFlowTest.class.getResourceAsStream("/alliance/" + name)));
+        return rawFrame(image, invalid);
+    }
+
+    private static RawImageData fixtureWithAdditionalScroll(String name, int extraPixels) throws IOException {
+        var source = ImageIO.read(Objects.requireNonNull(AllianceShopScrollFlowTest.class.getResourceAsStream("/alliance/" + name)));
+        var shifted = new BufferedImage(source.getWidth(), source.getHeight(), BufferedImage.TYPE_INT_RGB);
+        Graphics2D graphics = shifted.createGraphics();
+        try {
+            graphics.drawImage(source, 0, -extraPixels, null);
+        } finally {
+            graphics.dispose();
+        }
+        return rawFrame(shifted, false);
+    }
+
+    private static RawImageData rawFrame(BufferedImage image, boolean invalid) {
         byte[] pixels = new byte[image.getWidth() * image.getHeight() * 4];
         for (int y = 0; y < image.getHeight(); y++) {
             for (int x = 0; x < image.getWidth(); x++) {

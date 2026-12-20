@@ -774,8 +774,7 @@ void resetTodayToTop() {
         sleepTask(SHOP_SCROLL_SETTLE_MS);
         var top = ImageConverter.toBufferedImage(captureShopFrame());
         int displacement = AllianceShopViewport.scrollOffset(top, bottom);
-        int expectedDisplacement = expertUnlocked ? 235 : 114;
-        if (Math.abs(displacement - expectedDisplacement) > 3) {
+        if (displacement <= 0) {
             throw unknownOutcome("Could not confirm Today returned to the top; displacement=" + displacement
                     + "; " + captureShopDiagnostic("top-unconfirmed"));
         }
