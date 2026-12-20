@@ -625,11 +625,15 @@ boolean matchesItemAt(AllianceShopItemEnum item, AllianceShopItemEnum.Availabili
 
 private boolean matchesTemplate(TemplatesEnum template, AreaData area) {
         if (inventoryFrame != null) {
-            return emuManager.locatePattern(EMULATOR_NUMBER, inventoryFrame, template,
-                    area.topLeft(), area.bottomRight(), THRESHOLD_ITEM_MATCH_VALUE).isFound();
+            return matchesTemplateInFrame(inventoryFrame, template, area);
         }
         return templateSearchHelper.locatePattern(template, SearchConfig.builder()
                 .withMaxAttempts(RETRIES_ITEM_SEARCH_VALUE).withDelay(200L).withArea(area).build()).isFound();
+    }
+
+boolean matchesTemplateInFrame(RawImageData frame, TemplatesEnum template, AreaData area) {
+        return emuManager.locatePattern(EMULATOR_NUMBER, frame, template,
+                area.topLeft(), area.bottomRight(), THRESHOLD_ITEM_MATCH_VALUE).isFound();
     }
 
 int confirmedSoldOutPosition(AllianceShopItemEnum item) {
@@ -975,8 +979,7 @@ boolean hasSoldOut(AreaData cardCoords, AllianceShopItemEnum shopItem) {
                                 .withDelay(100L)
                                 .withArea(cardCoords)
                                 .build())
-                : emuManager.locatePattern(EMULATOR_NUMBER, inventoryFrame, TemplatesEnum.ALLIANCE_SHOP_SOLD_OUT,
-                        cardCoords.topLeft(), cardCoords.bottomRight(), THRESHOLD_ITEM_MATCH_VALUE);
+                : matchesTemplateInFrame(inventoryFrame, TemplatesEnum.ALLIANCE_SHOP_SOLD_OUT, cardCoords);
 
         if (soldOutResult.isFound()) {
             logInfo(routineLogAllianceShopLine("Item " + shopItem.getDisplayName() + " is sold out"));

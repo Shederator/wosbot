@@ -2,8 +2,10 @@ package dev.frostguard.tasks.alliance;
 
 import dev.frostguard.api.configs.AllianceShopItemEnum;
 import dev.frostguard.api.configs.AllianceShopItemEnum.Availability;
+import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
+import dev.frostguard.api.domain.RawImageData;
 import org.junit.jupiter.api.Test;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -45,6 +47,24 @@ class AllianceShopTabFlowTest {
         assertEquals(0, inventory.card(10).priority());
         assertEquals(AllianceShopTabInventory.State.AVAILABLE, inventory.card(10).state());
         assertEquals(AllianceShopItemEnum.VIP_XP_10, inventory.card(2).item());
+        assertTrue(routine.framesSeen.stream().filter(frame -> frame.position() <= 9)
+                .allMatch(frame -> frame.image() == routine.topFrame));
+        assertTrue(routine.framesSeen.stream().filter(frame -> frame.position() > 9)
+                .allMatch(frame -> frame.image() == routine.bottomFrame));
+        assertEquals(0, routine.captureCalls);
+    }
+
+    @Test
+    void weeklyInventoryUsesOneFrameForAllCardAnalysis() {
+        var routine = new InventoryScannerRoutine();
+        routine.scanConfiguredOffersForTab(
+                List.of(AllianceShopItemEnum.VIP_XP_100, AllianceShopItemEnum.VIP_XP_10),
+                Map.of(AllianceShopItemEnum.VIP_XP_100, 0, AllianceShopItemEnum.VIP_XP_10, 1), Availability.WEEKLY);
+
+        assertEquals(1, routine.tabEntries);
+        assertEquals(0, routine.todayScrolls);
+        assertTrue(routine.framesSeen.stream().allMatch(frame -> frame.image() == routine.topFrame));
+        assertEquals(0, routine.captureCalls);
     }
 
     @Test
@@ -110,6 +130,10 @@ class AllianceShopTabFlowTest {
     private static class InventoryScannerRoutine extends AllianceShopRoutine {
         int tabEntries;
         int todayScrolls;
+        int captureCalls;
+        final RawImageData topFrame = frame(1);
+        final RawImageData bottomFrame = frame(2);
+        final List<ObservedFrame> framesSeen = new ArrayList<>();
 
         InventoryScannerRoutine() {
             super(new AccountDescriptor(3L, "Test", "1", true, 1L, 30L), TpDailyTaskEnum.ALLIANCE_SHOP);
@@ -117,15 +141,26 @@ class AllianceShopTabFlowTest {
 
         @Override void switchToTabFlow(Availability tab) {
             tabEntries++;
+            setReference(this, "selectedTabFrame", topFrame);
         }
 
-        @Override void scrollTodayToLastRow() {
+        @Override RawImageData scrollTodayToLastRow() {
             todayScrolls++;
+            return bottomFrame;
         }
 
-        @Override boolean matchesItemAt(AllianceShopItemEnum item, Availability tab, int position) {
-            return (item == AllianceShopItemEnum.VIP_XP_100 && position == 10)
-                    || (item == AllianceShopItemEnum.VIP_XP_10 && position == 2);
+        @Override boolean matchesTemplateInFrame(RawImageData frame, TemplatesEnum template,
+                dev.frostguard.api.domain.AreaData area) {
+            int position = cardPosition(area);
+            assertSame(frame, reference(this, "inventoryFrame"));
+            framesSeen.add(new ObservedFrame(position, frame));
+            return (template == TemplatesEnum.ALLIANCE_SHOP_100_VIP_XP && position == 10)
+                    || (template == TemplatesEnum.ALLIANCE_SHOP_10_VIP_XP && position == 2);
+        }
+
+        @Override RawImageData captureShopFrame() {
+            captureCalls++;
+            return frame(3);
         }
 
         @Override boolean hasSoldOut(dev.frostguard.api.domain.AreaData area, AllianceShopItemEnum item) {
@@ -134,6 +169,38 @@ class AllianceShopTabFlowTest {
 
         @Override PriceCheck validateItemPriceFlow(int position, AllianceShopItemEnum item) {
             return new PriceCheck(BuyResult.PURCHASED, item == AllianceShopItemEnum.VIP_XP_100 ? 3000 : 300, 5);
+        }
+
+        private int cardPosition(dev.frostguard.api.domain.AreaData area) {
+            int column = (area.topLeft().getX() - 27) / 220 + 1;
+            int row = (area.topLeft().getY() - 192) / 285 + 1;
+            return (row - 1) * 3 + column;
+        }
+    }
+
+    private record ObservedFrame(int position, RawImageData image) { }
+
+    private static RawImageData frame(int value) {
+        return RawImageData.capture(new byte[] {(byte) value, 0, 0, 0}, 1, 1, 32);
+    }
+
+    private static void setReference(AllianceShopRoutine routine, String fieldName, Object value) {
+        try {
+            var field = AllianceShopRoutine.class.getDeclaredField(fieldName);
+            field.setAccessible(true);
+            field.set(routine, value);
+        } catch (ReflectiveOperationException failure) {
+            throw new IllegalStateException(failure);
+        }
+    }
+
+    private static RawImageData reference(AllianceShopRoutine routine, String fieldName) {
+        try {
+            var field = AllianceShopRoutine.class.getDeclaredField(fieldName);
+            field.setAccessible(true);
+            return (RawImageData) field.get(routine);
+        } catch (ReflectiveOperationException failure) {
+            throw new IllegalStateException(failure);
         }
     }
 
