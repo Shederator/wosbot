@@ -34,15 +34,33 @@ confirms that layout; otherwise the outcome remains unconfirmed. Saved expert-la
 both chest states; legacy positions have synthetic-frame coverage only.
 
 Saved frames cover selected tab colors, fixed-item and VIP templates, and the
-measured Today scroll. A configured item has not yet been captured in the last
-row. Live account-log confirmation of the per-tab inventory and its position
-and state transitions remains outstanding.
+measured Today scroll. `AllianceShopSavedFrameInventoryTest` replays the saved
+Today top and scrolled frames through item matching and OCR: it confirms the
+VIP 10 offer at card 3 is sold out and the offer at card 7 costs 600 with
+quantity 5. It also checks the simulated purchase order for the two last-row
+Advanced Teleports and March Recall against their recognized prices and quantities. Live logs confirm
+Today-then-Week inventory and weekly purchases, but do not yet confirm a
+purchase from Today's last row or the legacy weekly layout.
 
-The task retries a visit with unresolved errors after five minutes, and defers
-after four visits without confirmed purchases until one minute after daily reset.
-A completed scan is scheduled after the daily reset. If eligible offers are
-unaffordable, Alliance Tech can trigger another check when coins increase.
-The retry budget is held only in memory. An unconfirmed purchase balance stops
-further purchases; a confirmed decrease records the purchase. Shop enablement is
-checked again before each visit. The queue retains the next time chosen by the
-task when the visit reports an incomplete outcome.
+The task retries a visit with unresolved errors after five minutes. It increments
+the failed-visit count when a failed visit confirms no purchases; a visit with a
+confirmed purchase does not increment or clear that count. A clean visit clears
+the count. After four counted failures, the task sets its next run to one minute
+after daily reset. A completed scan is also scheduled after the daily reset.
+
+Alliance Tech can request an immediate shop run when its post-donation coin check
+is strictly greater than `Min Coins to Activate`, even if the shop's saved next
+run is later. While the same task instance is running, its in-memory
+`deferredUntil` guard defers that request to the reset after `COMPLETED_SUCCESS`
+or `COMPLETED_RETRY`, without opening the shop. The guard and retry count are not
+persisted across Frostguard process restarts. After a restart, Alliance Tech's
+immediate request can therefore replace the saved next-run time and start a new
+visit before reset. Live account logs confirm both the same-process deferral and
+the post-restart early visits.
+
+An unaffordable eligible offer is not an unknown purchase: the task checks other
+eligible offers and can wait for Alliance Tech to request another run after its
+coin check. An unconfirmed purchase balance stops further purchases; a confirmed
+decrease records the purchase. Shop enablement is checked before each visit.
+When a visit reports an incomplete outcome, the queue retains the next time
+chosen by the task.

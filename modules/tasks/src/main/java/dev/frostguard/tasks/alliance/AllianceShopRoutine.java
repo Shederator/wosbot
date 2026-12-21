@@ -15,14 +15,19 @@ import dev.frostguard.tasks.diagnostics.TaskControlSignals;
 import dev.frostguard.engine.service.StatisticsService;
 import dev.frostguard.vision.convert.RegexNumberParser;
 import dev.frostguard.vision.convert.ImageConverter;
+import dev.frostguard.vision.ocr.OcrEngine;
+import dev.frostguard.vision.ocr.OcrException;
 import dev.frostguard.vision.ocr.ResilientOcrExecutor;
 import java.awt.*;
+import java.io.IOException;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.Map;
+import java.util.Objects;
 import java.time.LocalDateTime;
 import java.util.regex.Pattern;
+import java.util.function.Supplier;
 import static dev.frostguard.api.configs.TemplatesEnum.*;
 
 public class AllianceShopRoutine extends DelayedTask {
@@ -35,8 +40,6 @@ private static final int THRESHOLD_ITEM_MATCH_VALUE = 90;
 private static final int DISCOUNT_TOLERANCE_VALUE = 4;
 
 private static final int RETRIES_SHOP_BUTTON_VALUE = 5;
-
-private static final int RETRIES_SOLD_OUT_VALUE = 1;
 
 private static final int RETRIES_ITEM_SEARCH_VALUE = 1;
 
@@ -58,10 +61,18 @@ private AllianceShopTabInventory.State lastOfferState;
 private enum TodayViewport { UNKNOWN, TOP, BOTTOM }
 
 public AllianceShopRoutine(AccountDescriptor profile, TpDailyTaskEnum tpDailyTask) {
+        this(profile, tpDailyTask, null);
+    }
+
+AllianceShopRoutine(AccountDescriptor profile, TpDailyTaskEnum tpDailyTask,
+        Supplier<RawImageData> shopFrameCapture) {
         super(profile, tpDailyTask);
         this.recurring = false;
-        this.inventoryIntegerReader = new ResilientOcrExecutor<>(provider.reusingLastFrame());
-        this.inventoryStringReader = new ResilientOcrExecutor<>(provider.reusingLastFrame());
+        this.shopFrameCapture = shopFrameCapture == null
+                ? () -> emuManager.captureScreen(EMULATOR_NUMBER)
+                : Objects.requireNonNull(shopFrameCapture);
+        this.inventoryIntegerReader = new ResilientOcrExecutor<>(this::extractInventoryText);
+        this.inventoryStringReader = new ResilientOcrExecutor<>(this::extractInventoryText);
     }
 
 private enum VisitProgress { INACTIVE, READY, FAILED_RETRY, PARTIAL_RETRY, WAITING_FUNDS, COMPLETED_SUCCESS, COMPLETED_RETRY }
@@ -77,6 +88,7 @@ private ResilientOcrExecutor<Integer> inventoryIntegerReader;
 private ResilientOcrExecutor<String> inventoryStringReader;
 private RawImageData inventoryFrame;
 private RawImageData selectedTabFrame;
+private final Supplier<RawImageData> shopFrameCapture;
 
 @Override
     protected void execute() {
@@ -198,12 +210,16 @@ enum BuyResult {
 
         PURCHASED,
 
+        SOLD_OUT,
+
 
         INSUFFICIENT_DISCOUNT,
 
 
         ERROR
     }
+
+private record PriceReading(Integer price, boolean soldOut) { }
 
 static class PriceCheck {
         private final BuyResult outcome;
@@ -252,7 +268,15 @@ IllegalStateException unknownOutcome(String message) {
     }
 
 RawImageData captureShopFrame() {
-        return emuManager.captureScreen(EMULATOR_NUMBER);
+        return shopFrameCapture.get();
+    }
+
+private String extractInventoryText(OcrSettingsData config, PointData topLeft, PointData bottomRight)
+        throws IOException, OcrException {
+        if (inventoryFrame != null) {
+            return OcrEngine.recognizeText(inventoryFrame, topLeft, bottomRight, config);
+        }
+        return provider.reusingLastFrame().extractText(config, topLeft, bottomRight);
     }
 
 RawImageData captureShopDiagnosticFrame() {
@@ -336,7 +360,12 @@ void detectExpertUnlockFlow() {
     }
 
 PriceCheck validateItemPriceFlow(int cardIndex, AllianceShopItemEnum shopItem) {
-        Integer itemPrice = scanItemPrice(cardIndex, shopItem);
+        PriceReading reading = scanItemPrice(cardIndex, shopItem);
+        if (reading.soldOut()) {
+            logInfo(routineLogAllianceShopLine("Item " + shopItem.getDisplayName() + " is sold out"));
+            return new PriceCheck(BuyResult.SOLD_OUT, 0, 0);
+        }
+        Integer itemPrice = reading.price();
 
         if (itemPrice == null || itemPrice <= 0) {
             return new PriceCheck(BuyResult.ERROR, 0, 0);
@@ -503,7 +532,7 @@ AllianceShopTabInventory scanConfiguredOffersForTab(
         long soldOut = inventory.cards().stream()
                 .filter(card -> card.state() == AllianceShopTabInventory.State.SOLD_OUT).count();
         logInfo(routineLogAllianceShopLine("Inventoried " + tab + ": " + available
-                + " eligible offers, " + soldOut + " sold out, " + inventory.failureCount() + " unknown items"));
+                + " eligible offers, " + soldOut + " sold out, " + inventory.failureCount() + " unknown cards"));
         return inventory;
     }
 
@@ -536,7 +565,6 @@ private void scanInventoryPositions(AllianceShopTabInventory inventory, List<All
         Map<AllianceShopItemEnum, Integer> priorities, int firstPosition, int lastPosition) {
         for (int position = firstPosition; position <= lastPosition; position++) {
             for (AllianceShopItemEnum item : items) {
-                if (inventory.failureFor(item) != null) continue;
                 try {
                     if (matchesItemAt(item, inventory.tab(), position)) {
                         scanMatchedItemIntoInventory(inventory, item, position, priorities.get(item));
@@ -552,13 +580,11 @@ private void scanInventoryPositions(AllianceShopTabInventory inventory, List<All
 
 private void scanMatchedItemIntoInventory(AllianceShopTabInventory inventory, AllianceShopItemEnum item,
         int position, int priority) {
-        if (hasSoldOut(resolveItemArea(position), item)) {
+        PriceCheck check = validateItemPriceFlow(position, item);
+        if (check.getOutcome() == BuyResult.SOLD_OUT) {
             inventory.observe(position, item, priority, AllianceShopTabInventory.State.SOLD_OUT, 0, 0);
             logInventoryCard(inventory, inventory.card(position));
-            return;
-        }
-        PriceCheck check = validateItemPriceFlow(position, item);
-        if (check.getOutcome() == BuyResult.ERROR) {
+        } else if (check.getOutcome() == BuyResult.ERROR) {
             inventory.fail(item, position, priority, offerUnknown(item, inventory.tab()));
         } else if (check.getOutcome() == BuyResult.INSUFFICIENT_DISCOUNT) {
             inventory.observe(position, item, priority, AllianceShopTabInventory.State.INELIGIBLE,
@@ -578,15 +604,16 @@ private void logInventoryCard(AllianceShopTabInventory inventory, AllianceShopTa
                 + ", quantity=" + card.quantity()));
     }
 
-private RuntimeException purchaseInventory(AllianceShopTabInventory inventory, List<AllianceShopItemEnum> items) {
+private RuntimeException purchaseInventory(AllianceShopTabInventory inventory) {
         RuntimeException firstFailure = null;
-        for (AllianceShopItemEnum item : items) {
-            RuntimeException failure = inventory.failureFor(item);
+        for (AllianceShopTabInventory.Card card : inventory.cards()) {
+            RuntimeException failure = inventory.failureFor(card.position());
             if (failure != null) {
                 failedActions++;
                 if (firstFailure == null) firstFailure = failure;
-                logWarning(routineLogAllianceShopLine("Could not inventory " + item.getDisplayName()
-                        + " in " + inventory.tab() + "; continuing with other offers: " + failure.getMessage()));
+                logWarning(routineLogAllianceShopLine("Could not inventory card " + card.line() + ","
+                        + card.column() + " (" + card.item().getDisplayName() + ") in " + inventory.tab()
+                        + "; continuing with other offers: " + failure.getMessage()));
             }
         }
         for (AllianceShopTabInventory.Card card : inventory.purchaseCandidates()) {
@@ -633,7 +660,9 @@ private boolean matchesTemplate(TemplatesEnum template, AreaData area) {
 
 boolean matchesTemplateInFrame(RawImageData frame, TemplatesEnum template, AreaData area) {
         return emuManager.locatePattern(EMULATOR_NUMBER, frame, template,
-                area.topLeft(), area.bottomRight(), THRESHOLD_ITEM_MATCH_VALUE).isFound();
+                area.topLeft(), area.bottomRight(), THRESHOLD_ITEM_MATCH_VALUE).isFound()
+                || dev.frostguard.vision.match.OpenCvPatternLocator.locatePatternMono(frame, template.getTemplate(),
+                        area.topLeft(), area.bottomRight(), 85).isFound();
     }
 
 int confirmedSoldOutPosition(AllianceShopItemEnum item) {
@@ -652,7 +681,7 @@ int confirmedSoldOutPosition(AllianceShopItemEnum item) {
     }
 
 boolean isSoldOutAt(AllianceShopItemEnum item, int position) {
-        return hasSoldOut(resolveItemArea(position), item);
+        return validateItemPriceFlow(position, item).getOutcome() == BuyResult.SOLD_OUT;
     }
 
 void purchaseObservedOffer(AllianceShopItemEnum item, AllianceShopOffer offer) {
@@ -670,12 +699,12 @@ void purchaseObservedOffer(AllianceShopItemEnum item, AllianceShopOffer offer) {
         if (!matchesItemAt(item, offer.tab(), offer.position())) {
             throw offerUnknown(item, offer.tab());
         }
-        if (hasSoldOut(resolveItemArea(offer.position()), item)) {
+        PriceCheck check = validateItemPriceFlow(offer.position(), item);
+        if (check.getOutcome() == BuyResult.SOLD_OUT) {
             lastOfferState = AllianceShopTabInventory.State.SOLD_OUT;
             logInfo(routineLogAllianceShopLine(item.getDisplayName() + " is now sold out; checking remaining offers."));
             return;
         }
-        PriceCheck check = validateItemPriceFlow(offer.position(), item);
         if (!check.isValid() || check.getPrice() != offer.price()) {
             throw offerUnknown(item, offer.tab());
         }
@@ -923,7 +952,7 @@ void handlePurchases(List<PriorityItemData> enabledPriorities) {
             if (tabItems.isEmpty()) continue;
             try {
                 AllianceShopTabInventory inventory = scanConfiguredOffersForTab(tabItems, priorities, tab);
-                RuntimeException failure = purchaseInventory(inventory, tabItems);
+                RuntimeException failure = purchaseInventory(inventory);
                 if (firstFailure == null) firstFailure = failure;
             } catch (UnconfirmedPurchase failure) {
                 throw failure;
@@ -944,47 +973,51 @@ private void chooseQuantity(int qty) {
         }
     }
 
-private Integer scanItemPrice(int cardIndex, AllianceShopItemEnum shopItem) {
+private PriceReading scanItemPrice(int cardIndex, AllianceShopItemEnum shopItem) {
         AreaData priceArea = resolvePriceArea(cardIndex);
 
-        Integer itemPrice = inventoryIntegerReaderForCurrentFrame().attemptRecognition(
+        String priceText = inventoryStringReaderForCurrentFrame().attemptRecognition(
                 priceArea.topLeft(),
                 priceArea.bottomRight(),
                 RETRIES_OCR_VALUE,
                 1000L,
 
-                OcrSettingsData.assembler()
-                        .charWhitelist("0123456789")
-                        .build(),
-                text -> RegexNumberParser.conformsTo(text, Pattern.compile(".*?(\\d+).*")),
-                text -> RegexNumberParser.extractByPattern(text, Pattern.compile(".*?(\\d+).*")));
+                OcrSettingsData.assembler().textLayout(OcrSettingsData.TextLayout.SINGLE_LINE).build(),
+                text -> text != null && !text.isBlank(),
+                String::trim);
 
-        if (itemPrice == null) {
+        if (priceText == null) {
             logWarning(routineLogAllianceShopLine("Could not read price for item: " + shopItem.getDisplayName()));
+            return new PriceReading(null, false);
         }
 
-        return itemPrice;
+        if (priceText.toLowerCase(java.util.Locale.ROOT).contains("sold out")) {
+            return new PriceReading(null, true);
+        }
+        Integer itemPrice = parseItemPriceLabel(priceText);
+        if (itemPrice == null) {
+            logWarning(routineLogAllianceShopLine("Could not read price for item: " + shopItem.getDisplayName()
+                    + " (OCR text: " + priceText + ")"));
+        }
+        return new PriceReading(itemPrice, false);
+    }
+
+static Integer parseItemPriceLabel(String priceText) {
+        if (priceText == null) return null;
+        String digits = priceText.replaceAll("[^0-9]", "");
+        if (digits.isEmpty()) return null;
+        try {
+            return Integer.valueOf(digits);
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
     }
 
 private ResilientOcrExecutor<Integer> inventoryIntegerReaderForCurrentFrame() {
         return inventoryFrame == null ? integerHelper : inventoryIntegerReader;
     }
 
-boolean hasSoldOut(AreaData cardCoords, AllianceShopItemEnum shopItem) {
-        boolean soldOut = inventoryFrame == null
-                ? templateSearchHelper.locatePattern(
-                        TemplatesEnum.ALLIANCE_SHOP_SOLD_OUT,
-                        SearchConfig.builder()
-                                .withMaxAttempts(RETRIES_SOLD_OUT_VALUE)
-                                .withDelay(100L)
-                                .withArea(cardCoords)
-                                .build()).isFound()
-                : matchesTemplateInFrame(inventoryFrame, TemplatesEnum.ALLIANCE_SHOP_SOLD_OUT, cardCoords);
-
-        if (soldOut) {
-            logInfo(routineLogAllianceShopLine("Item " + shopItem.getDisplayName() + " is sold out"));
-            return true;
-        }
-        return false;
+private ResilientOcrExecutor<String> inventoryStringReaderForCurrentFrame() {
+        return inventoryFrame == null ? stringHelper : inventoryStringReader;
     }
 }

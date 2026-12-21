@@ -266,7 +266,6 @@ class AllianceShopSafetyTest {
                 return inventory;
             }
             @Override boolean matchesItemAt(AllianceShopItemEnum item, Availability tab, int position) { return true; }
-            @Override boolean hasSoldOut(dev.frostguard.api.domain.AreaData area, AllianceShopItemEnum item) { return false; }
             @Override PriceCheck validateItemPriceFlow(int position, AllianceShopItemEnum item) {
                 return new PriceCheck(BuyResult.PURCHASED,
                         item == AllianceShopItemEnum.VIP_XP_100 ? 1000 : 200, 1);
@@ -332,7 +331,6 @@ class AllianceShopSafetyTest {
                 return inventory;
             }
             @Override boolean matchesItemAt(AllianceShopItemEnum item, Availability tab, int position) { return true; }
-            @Override boolean hasSoldOut(dev.frostguard.api.domain.AreaData area, AllianceShopItemEnum item) { return false; }
             @Override PriceCheck validateItemPriceFlow(int position, AllianceShopItemEnum item) {
                 return new PriceCheck(BuyResult.PURCHASED, 200, 1);
             }

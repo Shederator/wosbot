@@ -27,7 +27,7 @@ final class AllianceShopTabInventory {
 
     private final Availability tab;
     private final Map<Integer, Card> cards = new TreeMap<>();
-    private final Map<AllianceShopItemEnum, RuntimeException> failures = new java.util.EnumMap<>(AllianceShopItemEnum.class);
+    private final Map<Integer, RuntimeException> failures = new TreeMap<>();
 
     AllianceShopTabInventory(Availability tab, int cardCount) {
         this.tab = tab;
@@ -48,12 +48,12 @@ final class AllianceShopTabInventory {
     }
 
     void fail(AllianceShopItemEnum item, int position, int priority, RuntimeException failure) {
-        failures.putIfAbsent(item, failure);
+        failures.putIfAbsent(position, failure);
         observe(position, item, priority, State.UNKNOWN, 0, 0);
     }
 
-    RuntimeException failureFor(AllianceShopItemEnum item) {
-        return failures.get(item);
+    RuntimeException failureFor(int position) {
+        return failures.get(position);
     }
 
     int failureCount() {
@@ -71,7 +71,7 @@ final class AllianceShopTabInventory {
     List<Card> purchaseCandidates() {
         List<Card> candidates = new ArrayList<>();
         for (Card card : cards.values()) {
-            if (card.state() == State.AVAILABLE && failureFor(card.item()) == null) {
+            if (card.state() == State.AVAILABLE) {
                 candidates.add(card);
             }
         }

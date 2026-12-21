@@ -68,6 +68,19 @@ class AllianceShopTabFlowTest {
     }
 
     @Test
+    void unknownVipCardDoesNotBlockAnotherVipCardInTheSameTab() {
+        var routine = new UncertainVipCardRoutine();
+        AllianceShopTabInventory inventory = routine.scanConfiguredOffersForTab(
+                List.of(AllianceShopItemEnum.VIP_XP_10), Map.of(AllianceShopItemEnum.VIP_XP_10, 0),
+                Availability.DAILY);
+
+        assertEquals(AllianceShopTabInventory.State.UNKNOWN, inventory.card(3).state());
+        assertEquals(AllianceShopTabInventory.State.AVAILABLE, inventory.card(7).state());
+        assertEquals(7, inventory.purchaseCandidates().get(0).position());
+        assertEquals(1, inventory.failureCount());
+    }
+
+    @Test
     void detectingUnknownOutcomeDoesNotRescheduleInsideTheVisit() {
         var routine = new ConfiguredVisitRoutine();
         LocalDateTime prior = LocalDateTime.now().plusDays(1);
@@ -163,10 +176,6 @@ class AllianceShopTabFlowTest {
             return frame(3);
         }
 
-        @Override boolean hasSoldOut(dev.frostguard.api.domain.AreaData area, AllianceShopItemEnum item) {
-            return false;
-        }
-
         @Override PriceCheck validateItemPriceFlow(int position, AllianceShopItemEnum item) {
             return new PriceCheck(BuyResult.PURCHASED, item == AllianceShopItemEnum.VIP_XP_100 ? 3000 : 300, 5);
         }
@@ -175,6 +184,34 @@ class AllianceShopTabFlowTest {
             int column = (area.topLeft().getX() - 27) / 220 + 1;
             int row = (area.topLeft().getY() - 192) / 285 + 1;
             return (row - 1) * 3 + column;
+        }
+    }
+
+    private static final class UncertainVipCardRoutine extends AllianceShopRoutine {
+        private final RawImageData frame = frame(3);
+
+        UncertainVipCardRoutine() {
+            super(new AccountDescriptor(4L, "Test", "1", true, 1L, 30L), TpDailyTaskEnum.ALLIANCE_SHOP);
+        }
+
+        @Override void switchToTabFlow(Availability tab) {
+            setReference(this, "selectedTabFrame", frame);
+        }
+
+        @Override RawImageData scrollTodayToLastRow() {
+            return frame;
+        }
+
+        @Override boolean matchesTemplateInFrame(RawImageData image, TemplatesEnum template,
+                dev.frostguard.api.domain.AreaData area) {
+            int position = (area.topLeft().getY() - 192) / 285 * 3
+                    + (area.topLeft().getX() - 27) / 220 + 1;
+            if (position == 3) throw new IllegalStateException("synthetic item recognition failure");
+            return template == TemplatesEnum.ALLIANCE_SHOP_10_VIP_XP && position == 7;
+        }
+
+        @Override PriceCheck validateItemPriceFlow(int position, AllianceShopItemEnum item) {
+            return new PriceCheck(BuyResult.PURCHASED, 600, 5);
         }
     }
 
