@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>WOS · 90 days</title>
+<style>CSS_HERE</style></head>
+<body>
+<header><div class="bar flex">
+<div class="brand"><svg viewBox="0 0 36 36" width="36" height="36" aria-hidden="true"><path fill="#fdbd75" d="M17 1 34 10 34 26 17 35 2 26 2 10Z"/><path d="m7 24 8-14 4 7 2-4 8 12H7Z" fill="#10322e"/><path d="m12 25 6-10 5 10Z" fill="#fff3ce"/></svg><div>WOS<small>90-DAY PLAN</small></div></div>
+<div class="topnav" aria-label="Pages"><button data-tab="day" aria-current="page">Today</button><button data-tab="goals">Targets</button><button data-tab="events">Events</button><button data-tab="ledger">Log</button></div>
+<div class="actions"><button class="bright" id="add">+ Log result</button></div>
+</div></header>
+<main>
+ <div class="flex period"><div><div class="eyebrow" id="when"></div><h1 id="heading">Daily review</h1></div>
+ <div class="flex navday">
+ <button id="prev" aria-label="Previous UTC day">‹</button><input type="date" id="date" min="2026-12-21" max="2027-03-20" aria-label="Review date in UTC"><button id="next" aria-label="Next UTC day">›</button>
+ <button id="resetdate">Today</button></div></div>
+ <div id="persistence" role="alert" hidden></div>
+ <div id="root"></div>
+ <footer><div class="flex"><div><b>WOS Events</b> · 21 Dec 2026 to 20 Mar 2027<br>Saved in this browser. Export a backup before moving the file.</div><div class="actions"><button id="backup">Save backup</button><button id="restore">Import log</button><input type="file" id="reader" accept="application/json,.json" hidden></div></div>
+ <p>VMOS readings are snapshots. Event dates are projected in UTC. This file works offline and cannot start a game, spend resources or change schedules.</p></footer>
+</main>
+<dialog id="entry"><form id="record">
+ <div class="flex"><h2>Log a result</h2><button type="button" id="dismiss" aria-label="Close">×</button></div>
+ <div class="pair"><label>UTC date<input id="logday" type="date" min="2026-12-01" max="2027-03-20" required></label><label>Result type<select id="kind"></select></label></div>
+ <div class="fields" id="inputs"></div>
+ <label>Evidence or reference<input id="memo" maxlength="160" placeholder="Optional source or batch reference"></label>
+ <p class="muted" id="prompt"></p><div id="formError" role="alert"></div>
+ <div class="flex foot"><button type="button" id="cancel">Cancel</button><button class="dark" type="submit">Save result</button></div>
+</form></dialog>
+<dialog id="confirm"><form method="dialog"><h2>Remove this result?</h2><p id="deleting"></p><div class="flex foot"><button value="cancel" autofocus>Keep</button><button value="ok" class="dark">Remove</button></div></form></dialog>
+<div id="toast" role="status" hidden></div>
+<script>const plan=PLAN_DATA,clock=CLOCK_DATA;
+MODEL_HERE
+APP_HERE</script>
+</body></html>

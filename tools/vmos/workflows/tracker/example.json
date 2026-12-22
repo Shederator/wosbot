@@ -1,0 +1,42 @@
+{
+  "facts": {
+    "version": 1,
+    "first": "2026-12-21",
+    "last": "2027-03-20",
+    "observedBatch": 857,
+    "batchSeconds": 47803,
+    "startingTroops": 400000,
+    "goals": [
+      240000,
+      180000,
+      180000
+    ],
+    "targetPower": 120,
+    "active": false,
+    "otherQueues": [
+      {
+        "label": "Research",
+        "kind": "Example research",
+        "finish": 1797940800
+      },
+      {
+        "label": "Embassy",
+        "kind": "Example construction",
+        "finish": 1798012800
+      }
+    ],
+    "entries": [
+      {
+        "id": "demo_1",
+        "date": "2026-12-21",
+        "kind": "Power",
+        "note": "Illustrative reading",
+        "power": 80
+      }
+    ]
+  },
+  "clock": {
+    "packet": "1797847200.1797850800.120.1797854400.180.1797859800.90",
+    "refresh": 1797850800
+  }
+}

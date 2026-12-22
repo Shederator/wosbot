@@ -47,3 +47,11 @@ The optional [HTTPS receiver](receiver/README.md) starts in record-only mode. A 
 The calibration data consists of sampled button, label and digit patterns. The portable tests assemble synthetic scenes from those patterns. The same replay checks were also run against 116 private layouts. Those captures, device identifiers, deployment settings, cloud exports and generated templates stay outside Git.
 
 The previous offer guard dismissed an Infantry offer on a live device. Earlier resource and mission scripts also ran on the device. The newly generated set has offline validation only. In particular, an observed return to Android Home during startup remains unresolved. The missing Infantry reference and game exits must be addressed before activating training.
+
+## Local event tracker
+
+Run `python3 tracker/build.py` and open `dist/WOS.html`. The sample shows a 90-day calendar with projected events, three queues, a spending log and net troop progress. The companion `dist/WOS-projected.ics` contains tentative entries without alarms.
+
+The build uses `tracker/example.json` when no private input is present. For a private build, save its two objects separately as `records/facts.json` and `records/clock.json`. Keep those inputs, generated pages, exported backups and any receipts private. Calendar dates use UTC. The page never contacts the game or changes a schedule.
+
+Run `node test/tracker.cjs` after building the example. The optional `browser` argument uses an existing Playwright and headless Chromium installation for offline interaction tests.
