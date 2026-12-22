@@ -1,5 +1,8 @@
 # Alliance Shop
 
+Opening the shop always resets the view to the Today tab and its top nine
+cards, regardless of the tab or scroll position used during the previous visit.
+
 At 720×1280, the Today and Week labels remain visible on both tabs. Their pale
 selected backgrounds and darker inactive backgrounds, together with the label,
 identify the active tab. The measured samples assume the standard viewport.
@@ -20,8 +23,7 @@ zero-based configured priority, price, quantity, and state (`AVAILABLE`,
 `INELIGIBLE`, `SOLD_OUT`, `PURCHASED`, `UNAFFORDABLE`, `UNKNOWN`, or
 `UNRECOGNIZED`). It processes Today offers by configured priority, then lowest
 price and position, before switching to Week. Week is then inventoried and
-processed the same way without scrolling. Before purchase, the routine
-revalidates item identity, price, and stock. It changes a card to `PURCHASED`
+processed the same way without scrolling. Purchases use the validated inventory without re-reading the card. It changes a card to `PURCHASED`
 only after the coin balance decreases. During purchase processing, the Today
 viewport moves only when the next card is outside the visible row group.
 
@@ -41,6 +43,11 @@ quantity 5. It also checks the simulated purchase order for the two last-row
 Advanced Teleports and March Recall against their recognized prices and quantities. Live logs confirm
 Today-then-Week inventory and weekly purchases, but do not yet confirm a
 purchase from Today's last row or the legacy weekly layout.
+
+Pet Chest and Pet Food have independent per-profile daily unit limits; zero means
+unlimited. A persisted reservation counts against the limit before confirmation,
+and remains after an unknown outcome. A reliably unchanged balance releases it.
+The counters reset at 00:00 UTC.
 
 The task retries a visit with unresolved errors after five minutes. It increments
 the failed-visit count when a failed visit confirms no purchases; a visit with a

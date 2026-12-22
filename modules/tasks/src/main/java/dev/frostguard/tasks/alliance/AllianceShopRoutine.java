@@ -444,11 +444,11 @@ boolean reachShopAndReadCoins() {
         return true;
     }
 
-private void dismissPurchaseDialog() {
+void dismissPurchaseDialog() {
         tapInside(LAYOUT.navigation().closeButton().asArea(), 3, 200);
     }
 
-private void openUpPurchaseDialog(int cardIndex) {
+void openUpPurchaseDialog(int cardIndex) {
         AreaData priceArea = resolvePriceArea(cardIndex);
         tapInside(priceArea.topLeft(), priceArea.bottomRight(), 1, 1500);
     }
@@ -495,7 +495,7 @@ private TemplatesEnum resolveFixedTemplate(AllianceShopItemEnum item) {
         };
     }
 
-private void confirmPurchaseFlow() {
+void confirmPurchaseFlow() {
         tapInside(LAYOUT.purchaseDialog().confirmButton().asArea(), 1, 1000);
     }
 
@@ -684,6 +684,46 @@ boolean isSoldOutAt(AllianceShopItemEnum item, int position) {
         return validateItemPriceFlow(position, item).getOutcome() == BuyResult.SOLD_OUT;
     }
 
+private ConfigurationKeyEnum dailyLimitKey(AllianceShopItemEnum item) {
+        return switch (item) {
+            case PET_CHEST -> ConfigurationKeyEnum.ALLIANCE_SHOP_PET_CHEST_DAILY_LIMIT_INT;
+            case PET_FOOD -> ConfigurationKeyEnum.ALLIANCE_SHOP_PET_FOOD_DAILY_LIMIT_INT;
+            default -> null;
+        };
+    }
+
+private ConfigurationKeyEnum dailyUsageKey(AllianceShopItemEnum item) {
+        return switch (item) {
+            case PET_CHEST -> ConfigurationKeyEnum.ALLIANCE_SHOP_PET_CHEST_DAILY_USAGE_STRING;
+            case PET_FOOD -> ConfigurationKeyEnum.ALLIANCE_SHOP_PET_FOOD_DAILY_USAGE_STRING;
+            default -> null;
+        };
+    }
+
+private int dailyUsage(AllianceShopItemEnum item) {
+        ConfigurationKeyEnum key = dailyUsageKey(item);
+        if (key == null) return 0;
+        String value = profile.getConfig(key, String.class);
+        if (value == null || value.isBlank()) return 0;
+        try {
+            String[] parts = value.split(":", -1);
+            if (parts.length != 2) throw new IllegalArgumentException();
+            java.time.LocalDate date = java.time.LocalDate.parse(parts[0]);
+            int count = Integer.parseInt(parts[1]);
+            if (count < 0 || date.isAfter(java.time.LocalDate.now(java.time.ZoneOffset.UTC))) throw new IllegalArgumentException();
+            return date.equals(java.time.LocalDate.now(java.time.ZoneOffset.UTC)) ? count : 0;
+        } catch (RuntimeException failure) {
+            throw unknownOutcome("Invalid daily purchase usage for " + item.getDisplayName());
+        }
+    }
+
+private void saveDailyUsage(AllianceShopItemEnum item, int count) {
+        ConfigurationKeyEnum key = dailyUsageKey(item);
+        if (key != null && !writeProfileSetting(key, java.time.LocalDate.now(java.time.ZoneOffset.UTC) + ":" + count)) {
+            throw unknownOutcome("Could not save daily purchase usage for " + item.getDisplayName());
+        }
+    }
+
 void purchaseObservedOffer(AllianceShopItemEnum item, AllianceShopOffer offer) {
         lastOfferState = AllianceShopTabInventory.State.UNKNOWN;
         int quantity = computeBuyQtyFlow(currentCoins, minCoins, offer.price(), offer.quantity());
@@ -694,30 +734,23 @@ void purchaseObservedOffer(AllianceShopItemEnum item, AllianceShopOffer offer) {
                     + "; checking remaining offers."));
             return;
         }
+        ConfigurationKeyEnum limitKey = dailyLimitKey(item);
+        if (limitKey != null) {
+            int limit = profile.getConfig(limitKey, Integer.class);
+            if (limit < 0) throw unknownOutcome("Invalid daily limit for " + item.getDisplayName());
+            int used = dailyUsage(item);
+            if (limit > 0) quantity = Math.min(quantity, Math.max(0, limit - used));
+            logInfo(routineLogAllianceShopLine(item.getDisplayName() + " daily limit=" + limit
+                    + ", used or reserved=" + used + ", quantity=" + quantity));
+            if (quantity == 0) {
+                lastOfferState = AllianceShopTabInventory.State.INELIGIBLE;
+                return;
+            }
+        }
         switchToTabFlow(offer.tab());
         if (offer.tab() == AllianceShopItemEnum.Availability.DAILY) ensureTodayPositionVisible(offer.position());
-        if (!matchesItemAt(item, offer.tab(), offer.position())) {
-            throw offerUnknown(item, offer.tab());
-        }
-        PriceCheck check = validateItemPriceFlow(offer.position(), item);
-        if (check.getOutcome() == BuyResult.SOLD_OUT) {
-            lastOfferState = AllianceShopTabInventory.State.SOLD_OUT;
-            logInfo(routineLogAllianceShopLine(item.getDisplayName() + " is now sold out; checking remaining offers."));
-            return;
-        }
-        if (!check.isValid() || check.getPrice() != offer.price()) {
-            throw offerUnknown(item, offer.tab());
-        }
-        quantity = computeBuyQtyFlow(currentCoins, minCoins, check.getPrice(), check.getAvailableQuantity());
-        if (quantity <= 0) {
-            unaffordableOffers = true;
-            lastOfferState = AllianceShopTabInventory.State.UNAFFORDABLE;
-            logInfo(routineLogAllianceShopLine("No affordable quantity remains for " + item.getDisplayName()
-                    + "; checking remaining offers."));
-            return;
-        }
         visitPhase = VisitPhase.PURCHASING;
-        performPurchaseSafely(item, check.getPrice(), check.getAvailableQuantity(), quantity, offer.position());
+        performPurchaseSafely(item, offer.price(), offer.quantity(), quantity, offer.position());
         visitPhase = VisitPhase.SCANNING;
         confirmedPurchases++;
         lastOfferState = AllianceShopTabInventory.State.PURCHASED;
@@ -751,7 +784,7 @@ static boolean coinsConfirmPurchase(Integer observedCoins, int previousCoins) {
         return observedCoins != null && observedCoins < previousCoins;
     }
 
-private Integer readCoinsFromShopDetails() {
+Integer readCoinsFromShopDetails() {
         logDebug(routineLogAllianceShopLine("Entering shop details to read coins..."));
         tapInside(LAYOUT.navigation().shopDetailsButton().asArea(), 1, 1000);
         Integer coins = scanCurrentCoins();
@@ -809,7 +842,6 @@ void switchToTabFlow(AllianceShopItemEnum.Availability tab) {
             throw unknownOutcome("Could not confirm selected " + expected + " tab; label=" + label + "; " + snapshot);
         }
         if (today) {
-            selectedTabFrame = resetTodayToTop();
             todayViewport = TodayViewport.TOP;
         }
         gridScrollOffset = 0;
@@ -908,6 +940,8 @@ boolean performPurchase(
 
         openUpPurchaseDialog(cardIndex);
         chooseQuantity(qty);
+        int previousUsage = dailyUsage(shopItem);
+        if (dailyUsageKey(shopItem) != null) saveDailyUsage(shopItem, Math.addExact(previousUsage, qty));
         confirmPurchaseFlow();
         sleepTask(1000);
         dismissPurchaseDialog();
@@ -915,6 +949,9 @@ boolean performPurchase(
         Integer observedCoins = readCoinsFromShopDetails();
         int expectedCoins = currentCoins - qty * itemPrice;
         if (!coinsConfirmPurchase(observedCoins, currentCoins)) {
+            if (observedCoins != null && observedCoins.equals(currentCoins) && dailyUsageKey(shopItem) != null) {
+                saveDailyUsage(shopItem, previousUsage);
+            }
             String snapshot = captureShopDiagnostic("purchase-outcome");
             logWarning(routineLogAllianceShopLine("Purchase outcome for " + shopItem.getDisplayName()
                     + " is unverified; expected coins=" + expectedCoins + ", observed=" + observedCoins
@@ -967,7 +1004,7 @@ void handlePurchases(List<PriorityItemData> enabledPriorities) {
         if (firstFailure != null) throw firstFailure;
     }
 
-private void chooseQuantity(int qty) {
+void chooseQuantity(int qty) {
         if (qty > 1) {
             tapInside(LAYOUT.purchaseDialog().addQuantityButton().asArea(), qty - 1, 300);
         }

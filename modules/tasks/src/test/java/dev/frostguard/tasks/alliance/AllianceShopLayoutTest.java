@@ -25,8 +25,8 @@ class AllianceShopLayoutTest {
         var scrolledPrice = layout.cardArea(1, AllianceShopLayout.CardArea.PRICE, true, 100);
 
         assertEquals(81, ordinaryPrice.topLeft().getX());
-        assertEquals(402, ordinaryPrice.topLeft().getY());
-        assertEquals(523, expertPrice.topLeft().getY());
-        assertEquals(423, scrolledPrice.topLeft().getY());
+        assertEquals(397, ordinaryPrice.topLeft().getY());
+        assertEquals(518, expertPrice.topLeft().getY());
+        assertEquals(418, scrolledPrice.topLeft().getY());
     }
 }

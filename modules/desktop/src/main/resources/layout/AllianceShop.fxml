@@ -55,6 +55,16 @@
                         </HBox>
                         
                         <HBox alignment="CENTER_LEFT" spacing="14">
+                            <Label styleClass="task-field-label" text="Pet Chest daily limit" minWidth="160" />
+                            <TextField fx:id="petChestDailyLimitTextField" prefWidth="120.0" />
+                            <Label text="0 = no limit" />
+                        </HBox>
+                        <HBox alignment="CENTER_LEFT" spacing="14">
+                            <Label styleClass="task-field-label" text="Pet Food daily limit" minWidth="160" />
+                            <TextField fx:id="petFoodDailyLimitTextField" prefWidth="120.0" />
+                            <Label text="0 = no limit" />
+                        </HBox>
+                        <HBox alignment="CENTER_LEFT" spacing="14">
                             <Label styleClass="task-field-label" text="Min Percentage" minWidth="160" />
                             <ComboBox fx:id="minPercentageComboBox" prefWidth="120.0" />
                         </HBox>

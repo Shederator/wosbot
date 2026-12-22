@@ -93,6 +93,20 @@ class AllianceShopSavedFrameInventoryTest {
     private record Attempt(AllianceShopItemEnum item, int position, int price, int quantity) { }
 
     @Test
+    void readsPriceAndQuantityOnShiftedSavedTodayFrame() throws IOException {
+        RawImageData frame = fixture("shop-today-shifted.png");
+        var routine = new SavedFrameRoutine(() -> frame);
+        setField(routine, "expertUnlocked", true);
+        setField(routine, "minDiscountPercent", 0);
+        setField(routine, "inventoryFrame", frame);
+
+        AllianceShopRoutine.PriceCheck check = routine.validateItemPriceFlow(9, AllianceShopItemEnum.VIP_XP_100);
+
+        assertEquals(6_030, check.getPrice());
+        assertEquals(5, check.getAvailableQuantity());
+    }
+
+    @Test
     void unreadablePriceOnSavedFrameIsReportedAsUnknown() throws IOException {
         RawImageData top = fixture("shop-today-vip-inventory.png");
         var routine = new SavedFrameRoutine(() -> top);

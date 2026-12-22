@@ -27,8 +27,8 @@ final class AllianceShopLayout {
                             new CardPosition(10, 4, 1), new CardPosition(11, 4, 2), new CardPosition(12, 4, 3)),
                     27, 192, 215, 266, 5, 19, 121, 9,
                     new CardField(0, 0, 215, 266),
-                    new CardField(54, 210, 158, 48),
-                    new CardField(65, 165, 100, 35), 1207));
+                    new CardField(54, 205, 158, 61),
+                    new CardField(65, 160, 100, 45), 1207));
 
     private final ShopNavigation navigation;
     private final PurchaseDialog purchaseDialog;
