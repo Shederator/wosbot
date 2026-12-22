@@ -1,3 +1,6 @@
 # Normalize line endings for text sources; keep Windows scripts CRLF.
 * text=auto eol=lf
 *.bat text eol=crlf
+
+# Native binaries and tessdata are regular Git objects.
+tools/adb/mac/adb -text

@@ -12,6 +12,7 @@ import java.util.Locale;
 
 import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.api.domain.OcrSettingsData.TextLayout;
+import dev.frostguard.api.platform.PlatformPaths;
 import net.sourceforge.tess4j.Tesseract;
 import net.sourceforge.tess4j.TesseractException;
 import org.slf4j.Logger;
@@ -26,6 +27,12 @@ import org.slf4j.LoggerFactory;
 public final class TesseractOcrProvider implements OcrProvider {
 
     private static final Logger log = LoggerFactory.getLogger(TesseractOcrProvider.class);
+
+    /**
+     * Tess4J/Tesseract native state is not safe for overlapping Recognize calls;
+     * concurrent OCR has aborted the JVM on macOS inside {@code tprintf}.
+     */
+    private static final Object OCR_NATIVE_LOCK = new Object();
 
     /** Lazily resolved, then reused for every subsequent call. */
     private static volatile String resolvedTessdataDir;
@@ -134,10 +141,12 @@ public final class TesseractOcrProvider implements OcrProvider {
     /** Runs the engine and strips whitespace / line breaks. */
     private static String executeRecognition(Tesseract engine, BufferedImage img)
             throws OcrException {
-        try {
-            return engine.doOCR(img).replace("\n", "").replace("\r", "").trim();
-        } catch (TesseractException e) {
-            throw new OcrException("Tesseract OCR failed", e);
+        synchronized (OCR_NATIVE_LOCK) {
+            try {
+                return engine.doOCR(img).replace("\n", "").replace("\r", "").trim();
+            } catch (TesseractException e) {
+                throw new OcrException("Tesseract OCR failed", e);
+            }
         }
     }
 
@@ -151,6 +160,7 @@ public final class TesseractOcrProvider implements OcrProvider {
      * contains at least one {@code .traineddata} file.
      */
     static String locateTessdata() {
+        configureNativeLookup();
         if (resolvedTessdataDir != null) return resolvedTessdataDir;
         synchronized (TesseractOcrProvider.class) {
             if (resolvedTessdataDir != null) return resolvedTessdataDir;
@@ -165,6 +175,10 @@ public final class TesseractOcrProvider implements OcrProvider {
             throw new IllegalStateException(
                     "No tessdata directory found — expected .traineddata files under lib/tesseract.");
         }
+    }
+
+    private static void configureNativeLookup() {
+        PlatformPaths.configureMacJnaLibraryPath();
     }
 
     private static List<Path> candidatePaths() {

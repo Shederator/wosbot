@@ -11,6 +11,20 @@ import org.junit.jupiter.api.Test;
 class SettingValidatorsTest {
 
     @Test
+    void acceptsMacAdbIdentifiersAndPreservesWindowsNumericValidation() {
+        SettingValidator<String> mac = SettingValidators.emulatorIdentifier(true);
+        SettingValidator<String> windows = SettingValidators.emulatorIdentifier(false);
+        assertTrue(mac.validate("0").isValid());
+        assertTrue(mac.validate("5555").isValid());
+        assertTrue(mac.validate("127.0.0.1:5555").isValid());
+        assertFalse(mac.validate("127.0.0.1:0").isValid());
+        assertFalse(mac.validate("127.0.0.1:65536").isValid());
+        assertFalse(mac.validate("65536").isValid());
+        assertFalse(windows.validate("127.0.0.1:5555").isValid());
+        assertTrue(windows.validate("5").isValid());
+    }
+
+    @Test
     void acceptsPositiveIntegerBoundaries() {
         SettingValidator<Integer> validator = SettingValidators.rangedInteger("Workers", 1, 8);
 
