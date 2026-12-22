@@ -1,0 +1,36 @@
+[Unit]
+Description=HTTPS for the WOS queue receiver
+After=network-online.target wos-queue.service
+Wants=network-online.target
+
+[Service]
+Type=notify
+DynamicUser=true
+User=wos-queue-tls
+StateDirectory=wos-queue-tls
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/wos-queue-tls
+Environment=HOME=/var/lib/wos-queue-tls
+EnvironmentFile=/etc/wos-queue/address
+ExecStart=/opt/wos-queue/caddy run --config /opt/wos-queue/Caddyfile --adapter caddyfile
+Restart=on-failure
+RestartSec=15
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+UMask=0077
+TasksMax=128
+MemoryMax=200M
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

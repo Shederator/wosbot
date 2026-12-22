@@ -1,0 +1,36 @@
+[Unit]
+Description=WOS queue receipt service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=wos-queue
+DynamicUser=true
+StateDirectory=wos-queue
+StateDirectoryMode=0700
+LoadCredential=receiver.json:/etc/wos-queue/receiver.json
+IPAddressDeny=any
+IPAddressAllow=localhost
+WorkingDirectory=/var/lib/wos-queue
+ExecStart=/usr/bin/python3 -EBs /opt/wos-queue/server.py
+Restart=on-failure
+RestartSec=8
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+UMask=0077
+TasksMax=40
+MemoryMax=100M
+LimitNOFILE=256
+
+[Install]
+WantedBy=multi-user.target

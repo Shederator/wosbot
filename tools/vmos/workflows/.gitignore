@@ -1,0 +1,22 @@
+# Phone and provider state
+.env*
+/captures/
+/readback/
+/records/
+/test/frames.json
+*.auth
+*.log
+*.tmp
+*.pem
+*.key
+*.jpg
+*.png
+*.frame
+/receiver/*.json
+/receiver/address
+/receiver/live.conf
+/flows/
+/dist/
+*.zip
+*.ics
+/tracker/review*.png

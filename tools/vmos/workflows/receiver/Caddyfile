@@ -1,0 +1,58 @@
+{
+  admin off
+  auto_https disable_redirects
+  default_sni {$WOS_PUBLIC_IP}
+  persist_config off
+  servers {
+    protocols h1 h2
+    max_header_size 8KB
+    timeouts {
+      read_header 5s
+      read_body 8s
+      write 30s
+      idle 20s
+    }
+  }
+  log default {
+    level ERROR
+    exclude http.log.access http.log.error
+  }
+}
+https://{$WOS_PUBLIC_IP} {
+  tls {
+    issuer acme {
+      dir https://acme-v02.api.letsencrypt.org/directory
+      profile shortlived
+      disable_http_challenge
+    }
+  }
+  header {
+    -Server
+    Cache-Control "no-store"
+    X-Content-Type-Options "nosniff"
+  }
+  @account path /v1/vmos/callback
+  @phone path /v1/wos/t10
+  handle @account {
+    request_body {
+      max_size 1MB
+    }
+    reverse_proxy 127.0.0.1:18743 {
+      header_up -Authorization
+      header_up -Cookie
+      header_up -X-Forwarded-For
+    }
+  }
+  handle @phone {
+    request_body {
+      max_size 160
+    }
+    reverse_proxy 127.0.0.1:18743 {
+      header_up -Cookie
+      header_up -X-Forwarded-For
+    }
+  }
+  handle {
+    respond 404
+  }
+}

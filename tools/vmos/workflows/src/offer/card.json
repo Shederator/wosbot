@@ -1,0 +1,47 @@
+{
+  "startParamMap": [],
+  "exportParamMap": [],
+  "contents": [
+    {
+      "position": {
+        "x": 243,
+        "y": 12
+      },
+      "config": {
+        "timeout": 30000,
+        "variable": "localOutcome",
+        "description": "DismissOffer v3 Check"
+      },
+      "name": "执行ADB命令",
+      "type": "executeADB"
+    },
+    {
+      "position": {
+        "x": 541,
+        "y": 33
+      },
+      "config": {
+        "level": "info",
+        "message": "WOS DismissOffer v3 Check ${localOutcome}"
+      },
+      "name": "Run status",
+      "type": "log"
+    }
+  ],
+  "otherContents": {
+    "startNode": {
+      "position": {
+        "x": 13,
+        "y": 61
+      },
+      "config": {},
+      "type": "start",
+      "id": "init-node"
+    },
+    "contents": [],
+    "edges": [],
+    "otherFunctionNode": []
+  },
+  "contentType": "phone",
+  "errorType": "stop"
+}

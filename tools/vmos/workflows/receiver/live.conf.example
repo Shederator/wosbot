@@ -1,0 +1,5 @@
+# Only after both VMOS templates have been pinned and verified on the phone.
+[Service]
+LoadCredential=vmos.json:/etc/wos-queue/vmos.json
+IPAddressDeny=
+IPAddressAllow=

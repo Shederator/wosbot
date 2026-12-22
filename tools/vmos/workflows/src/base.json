@@ -1,0 +1,328 @@
+{
+  "startParamMap": [],
+  "exportParamMap": [],
+  "contents": [
+    {
+      "position": {
+        "x": 838,
+        "y": 20
+      },
+      "config": {
+        "script": "function main(ctx){return {stage:\"start\",offerUsed:0};}",
+        "type": "js",
+        "injectVariables": [],
+        "variableMap": [
+          {
+            "variable": "stage",
+            "value": "stage"
+          },
+          {
+            "variable": "offerUsed",
+            "value": "offerUsed"
+          }
+        ],
+        "description": "Start session"
+      },
+      "name": "代码脚本",
+      "type": "script"
+    },
+    {
+      "position": {
+        "x": 1145,
+        "y": 20
+      },
+      "config": {
+        "durationType": "randomInterval",
+        "duration": "180",
+        "durationMin": 160,
+        "durationMax": "180",
+        "variableIndex": "",
+        "description": "City",
+        "children": [
+          {
+            "position": {
+              "x": 15,
+              "y": 265
+            },
+            "config": {
+              "conditionV3": [
+                [
+                  {
+                    "relation": "equal",
+                    "useVariable": "offerUsed",
+                    "result": "0"
+                  }
+                ]
+              ],
+              "children": [
+                {
+                  "position": {
+                    "x": 315,
+                    "y": 265
+                  },
+                  "config": {
+                    "timeout": 30000,
+                    "variable": "offerResult",
+                    "description": "DismissOffer v3 Action"
+                  },
+                  "name": "执行ADB命令",
+                  "type": "executeADB"
+                }
+              ],
+              "other": [
+                {
+                  "position": {
+                    "x": 315,
+                    "y": 510
+                  },
+                  "config": {
+                    "timeout": 30000,
+                    "variable": "offerResult",
+                    "description": "DismissOffer v3 Check"
+                  },
+                  "name": "执行ADB命令",
+                  "type": "executeADB"
+                }
+              ]
+            },
+            "name": "IF条件",
+            "type": "ifElse"
+          },
+          {
+            "position": {
+              "x": 655,
+              "y": 265
+            },
+            "config": {
+              "level": "info",
+              "message": "DismissOffer v3 ${offerResult}"
+            },
+            "name": "Run status",
+            "type": "log"
+          },
+          {
+            "position": {
+              "x": 965,
+              "y": 265
+            },
+            "config": {
+              "script": "function main(ctx) {\n  function get(k) {\n    if (ctx[k] != null) return ctx[k];\n    if (ctx.vars && ctx.vars[k] != null) return ctx.vars[k];\n    if (ctx.variables) return ctx.variables[k];\n  }\n  var used = String(get(\"offerUsed\"));\n  var result = String(get(\"offerResult\") || \"\").trim();\n  if (used !== \"0\" && used !== \"1\") throw new Error(\"Invalid offer state\");\n  if (result === \"ABSENT\") return {offerUsed:Number(used)};\n  if (used === \"0\" && /^OFFER_GONE (INFANTRY|LEGEND)$/.test(result))\n    return {offerUsed:1};\n  throw new Error(\"Offer unresolved. Gameplay stopped.\");\n}\n",
+              "type": "js",
+              "injectVariables": [
+                "offerUsed",
+                "offerResult"
+              ],
+              "variableMap": [
+                {
+                  "variable": "offerUsed",
+                  "value": "offerUsed"
+                }
+              ],
+              "description": "Stop on unsafe offer result"
+            },
+            "name": "代码脚本",
+            "type": "script"
+          },
+          {
+            "position": {
+              "x": 2200,
+              "y": 265
+            },
+            "config": {
+              "timeout": 30000,
+              "variable": "pixels",
+              "description": "01 Read screen without files"
+            },
+            "name": "执行ADB命令",
+            "type": "executeADB"
+          },
+          {
+            "position": {
+              "x": 2500,
+              "y": 265
+            },
+            "config": {
+              "timeout": 30000,
+              "variable": "foreground",
+              "description": "09 Check the foreground"
+            },
+            "name": "执行ADB命令",
+            "type": "executeADB"
+          },
+          {
+            "position": {
+              "x": 2800,
+              "y": 265
+            },
+            "config": {
+              "type": "js",
+              "injectVariables": [
+                "stage",
+                "pixels",
+                "foreground"
+              ],
+              "variableMap": [
+                {
+                  "variable": "stage",
+                  "value": "stage"
+                },
+                {
+                  "variable": "reason",
+                  "value": "reason"
+                },
+                {
+                  "variable": "x",
+                  "value": "x"
+                },
+                {
+                  "variable": "y",
+                  "value": "y"
+                },
+                {
+                  "variable": "found",
+                  "value": "found"
+                },
+                {
+                  "variable": "stop",
+                  "value": "stop"
+                }
+              ],
+              "description": "City readiness and verification"
+            },
+            "name": "代码脚本",
+            "type": "script"
+          },
+          {
+            "position": {
+              "x": 3100,
+              "y": 265
+            },
+            "config": {
+              "level": "info",
+              "message": "City ${reason} stage=${stage}"
+            },
+            "name": "Run status",
+            "type": "log"
+          },
+          {
+            "position": {
+              "x": 3400,
+              "y": 265
+            },
+            "config": {
+              "conditionV3": [
+                [
+                  {
+                    "relation": "equal",
+                    "useVariable": "stop",
+                    "result": "1"
+                  }
+                ]
+              ],
+              "children": [
+                {
+                  "position": {
+                    "x": 585,
+                    "y": 1105
+                  },
+                  "config": {
+                    "description": "Finished or no safe action"
+                  },
+                  "name": "结束任务",
+                  "type": "endTask"
+                }
+              ],
+              "other": [
+                {
+                  "position": {
+                    "x": 585,
+                    "y": 855
+                  },
+                  "config": {
+                    "conditionV3": [
+                      [
+                        {
+                          "relation": "equal",
+                          "useVariable": "found",
+                          "result": "1"
+                        }
+                      ]
+                    ],
+                    "children": [
+                      {
+                        "position": {
+                          "x": 870,
+                          "y": 855
+                        },
+                        "config": {
+                          "x": "${x}",
+                          "y": "${y}",
+                          "randomRangePx": 0,
+                          "description": "Only the confirmed coordinates"
+                        },
+                        "name": "点击坐标",
+                        "type": "clickXY"
+                      },
+                      {
+                        "position": {
+                          "x": 1155,
+                          "y": 855
+                        },
+                        "config": {
+                          "timeoutType": "randomInterval",
+                          "timeout": 1120,
+                          "timeoutMin": 1120,
+                          "timeoutMax": 2010
+                        },
+                        "name": "等待时间",
+                        "type": "waitTime"
+                      }
+                    ],
+                    "other": [
+                      {
+                        "position": {
+                          "x": 870,
+                          "y": 1090
+                        },
+                        "config": {
+                          "timeoutType": "randomInterval",
+                          "timeout": 1450,
+                          "timeoutMin": 1450,
+                          "timeoutMax": 2360
+                        },
+                        "name": "等待时间",
+                        "type": "waitTime"
+                      }
+                    ]
+                  },
+                  "name": "IF条件",
+                  "type": "ifElse"
+                }
+              ]
+            },
+            "name": "IF条件",
+            "type": "ifElse"
+          }
+        ]
+      },
+      "name": "For循环时长",
+      "type": "forDuration"
+    }
+  ],
+  "otherContents": {
+    "startNode": {
+      "position": {
+        "x": 13,
+        "y": 12
+      },
+      "config": {},
+      "type": "start",
+      "id": "init-node"
+    },
+    "contents": [],
+    "edges": [],
+    "otherFunctionNode": []
+  },
+  "contentType": "phone",
+  "errorType": "stop"
+}

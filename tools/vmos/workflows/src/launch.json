@@ -1,0 +1,30 @@
+{
+  "contents": [
+    {
+      "position": {
+        "x": 250,
+        "y": 70
+      },
+      "config": {
+        "packgename": "com.gof.global",
+        "description": ""
+      },
+      "name": "打开应用",
+      "type": "openApp"
+    },
+    {
+      "position": {
+        "x": 550,
+        "y": 70
+      },
+      "config": {
+        "timeoutType": "randomInterval",
+        "timeout": 8000,
+        "timeoutMax": 10000,
+        "timeoutMin": 8000
+      },
+      "name": "等待时间",
+      "type": "waitTime"
+    }
+  ]
+}
