@@ -4,13 +4,22 @@ import dev.frostguard.api.configs.AllianceShopItemEnum;
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
+import dev.frostguard.api.runtime.WorkspacePaths;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AllianceShopDailyLimitTest {
     private static final ConfigurationKeyEnum USAGE = ConfigurationKeyEnum.ALLIANCE_SHOP_PET_FOOD_DAILY_USAGE_STRING;
+
+    @BeforeAll
+    static void createTestWorkspace() throws IOException {
+        Files.createDirectories(WorkspacePaths.current().root());
+    }
 
     @Test
     void confirmedPurchaseRemainsCountedAfterRoutineRestart() {
