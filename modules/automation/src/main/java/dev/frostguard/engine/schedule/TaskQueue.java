@@ -884,6 +884,12 @@ public class TaskQueue {
     void routeError(DelayedTask task, Exception ex) {
         if (ex instanceof ProfileCooldownException cooldown) {
             pauseForProfileCooldown(task, cooldown);
+        } else if (ex instanceof dev.frostguard.engine.error.TaskVisitIncompleteException) {
+            if (!task.isRecurring() && task.getScheduled() == null) {
+                emitInfoTask(task, "Visit inactive: " + ex.getMessage());
+            } else {
+                emitWarnTask(task, "Visit incomplete; retaining task-selected schedule: " + ex.getMessage());
+            }
         } else if (ex instanceof HomeNotFoundException) {
             emitErrorTask(task, "Home not found: " + ex.getMessage());
             enqueue(DelayedTaskRegistry.create(TpDailyTaskEnum.INITIALIZE, profile));

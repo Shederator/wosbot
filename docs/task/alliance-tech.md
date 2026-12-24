@@ -12,6 +12,12 @@ exposing more intermediate viewports. Category
 tabs use fixed named regions because the tab artwork changes between selected
 and unselected states and no stable category templates exist.
 
+After donations, Alliance Tech checks the Alliance Shop setting and reads the
+alliance coin balance. If the balance is strictly greater than `Min Coins to
+Activate`, it requests an immediate Alliance Shop run, regardless of the shop's
+saved next-run time. This activation threshold is separate from Alliance Shop's
+`Min Coins` purchase reserve, which is checked inside the shop task.
+
 Saved frames from 2026-08-10 cover both observed states: the Growth frame with
 researchable arrows must not match the thumbs-up template, while the Battle
 frame with the recommended Lancer Lethality node must match at the runtime

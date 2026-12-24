@@ -35,6 +35,12 @@ public class AllianceShopController extends AbstractProfileController {
     private TextField minCoinsTextField;
 
     @FXML
+    private TextField petChestDailyLimitTextField;
+
+    @FXML
+    private TextField petFoodDailyLimitTextField;
+
+    @FXML
     private ComboBox<Integer> minPercentageComboBox;
 
     @FXML
@@ -54,7 +60,9 @@ public class AllianceShopController extends AbstractProfileController {
     private List<CoinField> coinFields() { /* internal */
         return List.of(
             new CoinField(minCoinsToActivateTextField, ConfigurationKeyEnum.ALLIANCE_SHOP_MIN_COINS_TO_ACTIVATE_INT),
-            new CoinField(minCoinsTextField, ConfigurationKeyEnum.ALLIANCE_SHOP_MIN_COINS_INT)
+            new CoinField(minCoinsTextField, ConfigurationKeyEnum.ALLIANCE_SHOP_MIN_COINS_INT),
+            new CoinField(petChestDailyLimitTextField, ConfigurationKeyEnum.ALLIANCE_SHOP_PET_CHEST_DAILY_LIMIT_INT),
+            new CoinField(petFoodDailyLimitTextField, ConfigurationKeyEnum.ALLIANCE_SHOP_PET_FOOD_DAILY_LIMIT_INT)
         );
     }
 
