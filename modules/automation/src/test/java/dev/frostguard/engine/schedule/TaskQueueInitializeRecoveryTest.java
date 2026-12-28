@@ -82,6 +82,28 @@ class TaskQueueInitializeRecoveryTest {
     }
 
     @Test
+    void initializeCooldownRetainsSlotAfterUnconfirmedShutdownDuringCleanup() {
+        AccountDescriptor profile = new AccountDescriptor(
+                null, "Initialize unknown stop " + UUID.randomUUID(), "0", false, 100L, 30L);
+        ProfileService.obtain().createAccount(profile);
+        LocalDateTime retryAt = LocalDateTime.now().plusMinutes(15).truncatedTo(ChronoUnit.SECONDS);
+        UnknownOverlayCooldownInitialize task = new UnknownOverlayCooldownInitialize(profile, retryAt);
+        RecordingQueue queue = new RecordingQueue(profile);
+        queue.unconfirmedStop = true;
+        queue.enqueue(task);
+        queue.runSchedulerTick();
+        assertEquals(0, queue.slotReleaseCount);
+        assertTrue(queue.statusModel.isPaused());
+        assertCloseTo(retryAt, task.getScheduled());
+        DailyTask persisted = DailyTaskRepository.getRepository()
+                .findByAccountIdAndTaskType(profile.getId(), TpDailyTaskEnum.INITIALIZE);
+        assertNull(persisted.getPreviousRun());
+        assertCloseTo(retryAt, persisted.getNextRunAt());
+        queue.runSchedulerTick();
+        assertEquals(1, task.executionCount);
+    }
+
+    @Test
     void exhaustedAdbRecoveryDefersInitializeAndReleasesOnlyConfirmedStop() {
         AccountDescriptor profile = new AccountDescriptor(
                 null, "ADB recovery " + UUID.randomUUID(), "0", false, 100L, 30L);
@@ -353,6 +375,7 @@ class TaskQueueInitializeRecoveryTest {
 
         private dev.frostguard.engine.emulator.EmulatorStopResult.Status adbStopStatus =
                 dev.frostguard.engine.emulator.EmulatorStopResult.Status.CONFIRMED_STOPPED;
+        private boolean unconfirmedStop;
         private int slotAcquisitionCount;
         private int gameStopCount;
         private int slotReleaseCount;
@@ -375,6 +398,11 @@ class TaskQueueInitializeRecoveryTest {
         protected void acquireSlot() {
             slotAcquisitionCount++;
             markSlotAcquired();
+        }
+
+        @Override
+        protected boolean hasUnconfirmedEmulatorStop() {
+            return unconfirmedStop;
         }
 
         @Override

@@ -981,8 +981,10 @@ public class TaskQueue {
                 + cooldown.getMessage() + " - retry " + retryAt.format(TS_FMT);
 
         boolean gameStopped = stopBlockedGameProcess(task);
-        boolean slotReleased = releaseBlockedProfileSlot(task);
+        boolean shutdownUnconfirmed = hasUnconfirmedEmulatorStop();
+        boolean slotReleased = !shutdownUnconfirmed && releaseBlockedProfileSlot(task);
         emitInfoTask(task, "Cooldown resources settled: gameStopped=" + gameStopped
+                + ", shutdownUnconfirmed=" + shutdownUnconfirmed
                 + ", slotReleased=" + slotReleased
                 + ", retryAt=" + retryAt.format(TS_FMT));
         if (immediatelyActionRequired) {
@@ -1059,6 +1061,10 @@ public class TaskQueue {
         }
         return "profile-cooldown." + task.getTpTask().name().toLowerCase(java.util.Locale.ROOT)
                 + "." + normalized;
+    }
+
+    protected boolean hasUnconfirmedEmulatorStop() {
+        return deviceBridge.hasUnconfirmedStop(profile.getEmulatorNumber());
     }
 
     protected boolean stopBlockedGameProcess(DelayedTask task) {

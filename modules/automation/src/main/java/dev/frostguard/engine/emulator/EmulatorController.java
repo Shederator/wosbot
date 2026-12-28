@@ -279,6 +279,11 @@ public class EmulatorController {
             emulatorLaunchBlockedByStop.add(instanceId);
         }
     }
+    public boolean hasUnconfirmedStop(String instanceId) {
+        requireBackend();
+        return emulatorLaunchBlockedByStop.contains(instanceId) || backend.hasUnconfirmedStop(instanceId);
+    }
+
     public void    launchApp(String i, String pkg)        { requireBackend(); backend.launchApp(i, pkg); }
     public void    forceStopApp(String i, String pkg)     { requireBackend(); backend.forceStopApp(i, pkg); }
     public void    sendGameToBackground(String i)         { requireBackend(); backend.sendGameToBackground(i); }

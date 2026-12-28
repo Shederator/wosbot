@@ -376,6 +376,11 @@ class TaskQueueProfileCooldownTest {
         }
 
         @Override
+        protected boolean hasUnconfirmedEmulatorStop() {
+            return false;
+        }
+
+        @Override
         protected boolean stopBlockedGameProcess(DelayedTask task) {
             gameStopCount++;
             return true;

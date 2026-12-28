@@ -53,6 +53,46 @@ class MuMuManagerProcessTest {
     }
 
     @Test
+    void malformedWindowsOutputRemainsUnknown() throws Exception {
+        MuMuEmulatorInstance instance = new MuMuEmulatorInstance("dummy");
+        assertEquals(EmulatorStopCycle.Probe.UNKNOWN,
+                instance.runHostProbe(childProcess("malformed", tempDir.resolve("invalid.pid")), "0"));
+    }
+
+    @Test
+    void hostProcessInterruptionPropagatesAndTerminatesChild() throws Exception {
+        MuMuEmulatorInstance instance = new MuMuEmulatorInstance("dummy");
+        Path pidFile = tempDir.resolve("host-interrupt.pid");
+        AtomicBoolean interrupted = new AtomicBoolean();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread worker = new Thread(() -> {
+            try {
+                instance.runHostProbe(childProcess("hang", pidFile), "0");
+            } catch (InterruptedException expected) {
+                interrupted.set(true);
+            } catch (Throwable unexpected) {
+                failure.set(unexpected);
+            }
+        });
+        worker.start();
+        long pid = readPid(pidFile);
+        worker.interrupt();
+        worker.join(2_000);
+        assertFalse(worker.isAlive());
+        assertTrue(interrupted.get());
+        assertNull(failure.get());
+        assertProcessExited(pid);
+    }
+
+    @Test
+    void emptyHostOutputConfirmsNoMatchingProcess() {
+        assertEquals(EmulatorStopCycle.Probe.STOPPED,
+                MuMuEmulatorInstance.hostStateFromCommandLines("", "0"));
+        assertEquals(EmulatorStopCycle.Probe.UNKNOWN,
+                MuMuEmulatorInstance.hostStateFromCommandLines("unrecognized output", "0"));
+    }
+
+    @Test
     void rejectsRunningTokenFromFailedManagerCommand() throws Exception {
         boolean running = readRunningState(
                 childProcess("failed", tempDir.resolve("failed.pid")), Duration.ofSeconds(5));
@@ -150,6 +190,10 @@ class MuMuManagerProcessTest {
 
     static final class ChildProcess {
         public static void main(String[] args) throws Exception {
+            if ("malformed".equals(args[0])) {
+                System.out.write(new byte[] {'P', 'r', (byte) 0x82, 'p'});
+                return;
+            }
             Files.writeString(Path.of(args[1]), Long.toString(ProcessHandle.current().pid()));
             if ("json-stopped".equals(args[0])) {
                 System.out.println("{\"error_code\":0,\"is_process_started\":false}");

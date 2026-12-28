@@ -26,6 +26,7 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
     private final MuMuManagerClient manager;
     // The monitor probes every few seconds; report each distinct probe problem once per instance.
     private final ConcurrentHashMap<String, String> probeProblems = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, String> hostProbeProblems = new ConcurrentHashMap<>();
 
     public MuMuEmulatorInstance(String executablePath) {
         this(executablePath, new MuMuManagerClient(Path.of(executablePath)));
@@ -106,22 +107,42 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
 
     @Override
     protected EmulatorStopCycle.Probe probeHostState(String identifier) throws InterruptedException {
-        String script = "$p=Get-CimInstance Win32_Process -Filter \"Name='MuMuVMMHeadless.exe'\"; "
+        String script = "$ProgressPreference='SilentlyContinue'; "
+                + "[Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false); "
+                + "$p=Get-CimInstance Win32_Process -Filter \"Name='MuMuVMMHeadless.exe'\"; "
                 + "if ($null -eq $p) { exit 0 }; "
                 + "$p | ForEach-Object { if ($null -eq $_.CommandLine) { 'FG_NULL_COMMAND_LINE' } "
                 + "else { $_.CommandLine } }";
         ProcessBuilder process = new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive",
                 "-Command", script);
+        return runHostProbe(process, identifier);
+    }
+
+    EmulatorStopCycle.Probe runHostProbe(ProcessBuilder process, String identifier) throws InterruptedException {
         try {
             BoundedProcessRunner.ProcessResult result = BoundedProcessRunner.run(process, Duration.ofSeconds(3));
             if (result.timedOut() || result.exitCode() != 0) {
-                return EmulatorStopCycle.Probe.UNKNOWN;
+                return reportHostProbeProblem(identifier, result.timedOut() ? "timeout" : "exit=" + result.exitCode());
             }
-            return hostStateFromCommandLines(result.output(), identifier);
+            EmulatorStopCycle.Probe state = hostStateFromCommandLines(result.output(), identifier);
+            if (state == EmulatorStopCycle.Probe.UNKNOWN) {
+                return reportHostProbeProblem(identifier, "unrecognized process output");
+            }
+            if (hostProbeProblems.remove(identifier) != null) {
+                log.info("MuMu host probe for instance {} recovered: {}", identifier, state);
+            }
+            return state;
         } catch (IOException failure) {
-            log.warn("MuMu host probe could not start: {}", failure.getClass().getSimpleName());
-            return EmulatorStopCycle.Probe.UNKNOWN;
+            return reportHostProbeProblem(identifier, failure.getClass().getSimpleName());
         }
+    }
+
+    private EmulatorStopCycle.Probe reportHostProbeProblem(String identifier, String problem) {
+        if (!problem.equals(hostProbeProblems.put(identifier, problem))) {
+            log.warn("MuMu host probe Get-CimInstance Win32_Process for instance {} failed: {}; state=UNKNOWN",
+                    identifier, problem);
+        }
+        return EmulatorStopCycle.Probe.UNKNOWN;
     }
 
     static EmulatorStopCycle.Probe hostStateFromCommandLines(String output, String identifier) {
