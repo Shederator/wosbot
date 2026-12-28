@@ -136,6 +136,8 @@ class ChannelPackagingTest(unittest.TestCase):
                 ".//m:profile[m:id='windows-app-image']//m:arg[@value]", NS)
         ]
         self.assertIn("${frostguard.windows.launcher-version}", app_image_arguments)
+        copyright_index = app_image_arguments.index("--copyright")
+        self.assertEqual("Copyright (C) 2026", app_image_arguments[copyright_index + 1])
         self.assertIn("${frostguard.windows.app-version}", installer_arguments)
 
     def test_installer_exposes_only_product_shortcuts_and_guards_running_apps(self):

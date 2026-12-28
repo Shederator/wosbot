@@ -288,6 +288,9 @@
                                             <arg value="${frostguard.product.name}" />
                                             <arg value="--app-version" />
                                             <arg value="${frostguard.windows.launcher-version}" />
+                                            <!-- Preserve the accepted launcher bytes across locales and years. -->
+                                            <arg value="--copyright" />
+                                            <arg value="Copyright (C) 2026" />
                                             <arg value="--vendor" />
                                             <arg value="Frostguard" />
                                             <arg value="--description" />
