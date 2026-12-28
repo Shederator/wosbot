@@ -5,6 +5,7 @@ public record EmulatorStopResult(Status status, Method method, String evidence) 
 
     public enum Status {
         CONFIRMED_STOPPED,
+        UNSUPPORTED,
         UNCONFIRMED,
         INTERRUPTED
     }
@@ -17,5 +18,9 @@ public record EmulatorStopResult(Status status, Method method, String evidence) 
 
     public boolean confirmed() {
         return status == Status.CONFIRMED_STOPPED;
+    }
+
+    public boolean permitsContinuation() {
+        return confirmed() || status == Status.UNSUPPORTED;
     }
 }

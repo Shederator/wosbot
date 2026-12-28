@@ -107,9 +107,9 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
 
     @Override
     protected EmulatorStopCycle.Probe probeHostState(String identifier) throws InterruptedException {
-        String script = "$ProgressPreference='SilentlyContinue'; "
+        String script = "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; "
                 + "[Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false); "
-                + "$p=Get-CimInstance Win32_Process -Filter \"Name='MuMuVMMHeadless.exe'\"; "
+                + "$p=Get-CimInstance Win32_Process -Filter 'Name=''MuMuVMMHeadless.exe'''; "
                 + "if ($null -eq $p) { exit 0 }; "
                 + "$p | ForEach-Object { if ($null -eq $_.CommandLine) { 'FG_NULL_COMMAND_LINE' } "
                 + "else { $_.CommandLine } }";

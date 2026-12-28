@@ -199,9 +199,9 @@ public class InitializeRoutine extends DelayedTask {
 
 		if (!isStarted) {
 			awaitEmulatorRunning(
-					() -> emuManager.isRunning(EMULATOR_NUMBER),
+                    () -> emuManager.isReadyForUse(EMULATOR_NUMBER),
 					() -> {
-						logInfo("Emulator not found. Attempting to start it...");
+						logInfo("Emulator not ready. Attempting recovery or startup...");
 						emuManager.launchEmulator(EMULATOR_NUMBER);
 					},
 					() -> {

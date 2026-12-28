@@ -17,6 +17,41 @@ class EmulatorStopCycleTest {
     private static final String INSTANCE_ID = "1";
 
     @Test
+    void waitsForVendorStopConfirmedAfterTwelveSecondsWithoutFallback() {
+        long start = System.nanoTime();
+        List<String> actions = new ArrayList<>();
+        EmulatorStopCycle.Driver driver = new EmulatorStopCycle.Driver() {
+            @Override
+            public EmulatorStopCycle.CommandOutcome requestVendorStop(String id) {
+                return new EmulatorStopCycle.CommandOutcome(true, "accepted");
+            }
+
+            @Override
+            public EmulatorStopCycle.Observation observe(String id) {
+                boolean stopped = Duration.ofNanos(System.nanoTime() - start).compareTo(Duration.ofSeconds(12)) >= 0;
+                EmulatorStopCycle.Probe state = stopped ? EmulatorStopCycle.Probe.STOPPED : EmulatorStopCycle.Probe.RUNNING;
+                return observation(state, state, state);
+            }
+
+            @Override
+            public EmulatorStopCycle.CommandOutcome requestAdbPowerOff(String id) {
+                actions.add("adb");
+                return new EmulatorStopCycle.CommandOutcome(true, "accepted");
+            }
+
+            @Override
+            public String captureAnomaly(String id) {
+                actions.add("capture");
+                return "snapshot";
+            }
+        };
+
+        EmulatorStopResult result = EmulatorStopCycle.stop(INSTANCE_ID, driver);
+        assertTrue(result.confirmed());
+        assertTrue(actions.isEmpty(), () -> "unexpected fallback: " + actions);
+    }
+
+    @Test
     void confirmsVendorStopFromIndependentStoppedEvidence() {
         RecordingDriver driver = new RecordingDriver(
                 observation(EmulatorStopCycle.Probe.STOPPED,

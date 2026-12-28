@@ -1178,35 +1178,19 @@ public class TelegramBotService implements BotStateListener {
             Thread.sleep(1500);
 
             List<AccountDescriptor> profiles = ProfileService.obtain().fetchAllAccounts();
-            Set<String> closed = new HashSet<>();
-            boolean shutdownUnconfirmed = false;
-            if (profiles != null) {
-                for (AccountDescriptor p : profiles) {
-                    if (p.getEnabled()) {
-                        String emu = p.getEmulatorNumber();
-                        try {
-                            if (emu != null && !emu.trim().isEmpty() && closed.add(emu)) {
-                                EmulatorStopResult stop = EmulatorController.getInstance().closeEmulator(emu);
-                                if (!stop.confirmed()) {
-                                    shutdownUnconfirmed = true;
-                                    logger.error("Reboot aborted; emulator {} shutdown unconfirmed: {}", emu, stop.evidence());
-                                }
-                            }
-                        } catch (Exception ex) {
-                            shutdownUnconfirmed = true;
-                            logger.warn("Reboot: emulator shutdown failed: {}", ex.getMessage());
-                        }
-                    }
-                }
+            List<String> instances = profiles == null ? List.of() : profiles.stream()
+                    .filter(p -> Boolean.TRUE.equals(p.getEnabled()))
+                    .map(AccountDescriptor::getEmulatorNumber)
+                    .toList();
+            List<String> unconfirmed = TelegramRestartFlow.restart(instances,
+                    EmulatorController.getInstance()::closeEmulator,
+                    ScheduleService.obtain()::launchEngine);
+            if (unconfirmed.isEmpty()) {
+                sendMessage(chatId, "✅ Restarted.");
+            } else {
+                sendMessage(chatId, "⚠️ Restart requested; shutdown unconfirmed for emulator(s): "
+                        + String.join(", ", unconfirmed) + ". Check the logs.");
             }
-
-            if (shutdownUnconfirmed) {
-                sendMessage(chatId, "⚠️ Restart cancelled: at least one emulator shutdown is unconfirmed.");
-                return;
-            }
-
-            ScheduleService.obtain().launchEngine();
-            sendMessage(chatId, "✅ Restarted.");
 
         } catch (Exception e) {
             logger.error("handleRebootCommand failed", e);

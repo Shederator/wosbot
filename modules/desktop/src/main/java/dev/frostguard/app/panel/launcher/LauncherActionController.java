@@ -41,10 +41,14 @@ public class LauncherActionController implements BotStateListener, QueueStateLis
         // Changed by pernerch | Date: 2026-07-04 | Why: route GUI stop through dedicated GUI stop-behavior policy.
         List<String> failures = scheduleService.haltEngineFromGui();
         if (!failures.isEmpty()) {
-            new Alert(Alert.AlertType.WARNING,
-                    "Bot stopped, but emulator shutdown could not be confirmed for: "
-                            + String.join(", ", failures) + ". Check the logs and diagnostic snapshots.").show();
+            showShutdownWarning(failures);
         }
+    }
+
+    static void showShutdownWarning(List<String> failures) {
+        Platform.runLater(() -> new Alert(Alert.AlertType.WARNING,
+                "Bot stopped, but emulator shutdown could not be confirmed for: "
+                        + String.join(", ", failures) + ". Check the logs and diagnostic snapshots.").show());
     }
 
     public void pauseAllQueues() {

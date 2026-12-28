@@ -62,7 +62,7 @@ class EmulatorStartupCleanupTest {
     }
 
     @Test
-    void powersOffAdbLiveInstanceWhenVendorCannotAnswer() {
+    void leavesAdbLiveInstanceAloneWhenVendorCannotAnswer() {
         RecordingDriver driver = new RecordingDriver(
                 observation(EmulatorStopCycle.Probe.UNKNOWN,
                         EmulatorStopCycle.Probe.RUNNING, EmulatorStopCycle.Probe.UNSUPPORTED),
@@ -71,8 +71,8 @@ class EmulatorStartupCleanupTest {
 
         EmulatorStartupCleanup.Result result = clean(driver);
 
-        assertEquals(EmulatorStartupCleanup.Status.CLEANED, result.status());
-        assertEquals(1, driver.events.stream().filter(event -> event.equals("adb:1")).count());
+        assertEquals(EmulatorStartupCleanup.Status.NO_LIVE_ADB_DEVICE, result.status());
+        assertEquals(List.of("observe:1"), driver.events);
     }
 
     @Test
@@ -117,12 +117,17 @@ class EmulatorStartupCleanupTest {
         return new EmulatorStopCycle.Observation(vendor, adb, host);
     }
 
-    private static final class RecordingDriver implements EmulatorStartupCleanup.Driver {
+    private static final class RecordingDriver implements EmulatorStopCycle.Driver {
         private final List<String> events = new ArrayList<>();
         private final Queue<EmulatorStopCycle.Observation> observations = new ArrayDeque<>();
 
         private RecordingDriver(EmulatorStopCycle.Observation... observations) {
             this.observations.addAll(List.of(observations));
+        }
+
+        @Override
+        public EmulatorStopCycle.CommandOutcome requestVendorStop(String instanceId) {
+            throw new AssertionError("Startup cleanup must not request vendor stop");
         }
 
         @Override

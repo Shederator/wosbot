@@ -58,7 +58,7 @@ class AdbOfflineRecoveryTest {
             @Override public boolean isRunning(String index) { return true; }
             @Override public void launchEmulator(String index) { throw new AssertionError("unexpected launch"); }
             @Override protected EmulatorStopCycle.CommandOutcome requestVendorStop(String index) { throw new AssertionError("unexpected shutdown"); }
-            @Override protected void restartAdbServer() { recovered.set(true); }
+            @Override protected boolean restartAdbServer() { recovered.set(true); return true; }
             @Override protected IDevice findDevice(String index) {
                 return (IDevice) Proxy.newProxyInstance(IDevice.class.getClassLoader(), new Class<?>[] { IDevice.class },
                         (proxy, method, args) -> {
@@ -80,13 +80,17 @@ class AdbOfflineRecoveryTest {
         Path adb = temp.resolve("adb");
         Files.writeString(adb, "#!/bin/sh\nexit 1\n");
         adb.toFile().setExecutable(true);
+        java.util.concurrent.atomic.AtomicBoolean attemptedStop = new java.util.concurrent.atomic.AtomicBoolean();
         EmulatorInstance instance = new EmulatorInstance(temp.toString()) {
             @Override protected void initBridge() { }
             @Override protected String adbPath() { return adb.toString(); }
             @Override protected String getDeviceSerial(String index) { return "emulator-5554"; }
             @Override public boolean isRunning(String index) { return true; }
             @Override public void launchEmulator(String index) { throw new AssertionError("unexpected launch"); }
-            @Override protected EmulatorStopCycle.CommandOutcome requestVendorStop(String index) { throw new AssertionError("unexpected shutdown"); }
+            @Override protected EmulatorStopCycle.CommandOutcome requestVendorStop(String index) {
+                attemptedStop.set(true);
+                throw new IllegalStateException("test stop failure");
+            }
             @Override public void restartAdb() { }
             @Override protected IDevice findDevice(String index) {
                 return (IDevice) Proxy.newProxyInstance(IDevice.class.getClassLoader(), new Class<?>[] { IDevice.class },
@@ -94,6 +98,7 @@ class AdbOfflineRecoveryTest {
             }
         };
         assertThrows(ADBConnectionException.class, () -> instance.withRetries("1", device -> "ok", "test"));
+        org.junit.jupiter.api.Assertions.assertTrue(attemptedStop.get(), "must continue to emulator recovery");
     }
 
     @Test
@@ -133,7 +138,7 @@ class AdbOfflineRecoveryTest {
             @Override public boolean isRunning(String index) { return true; }
             @Override public void launchEmulator(String index) { throw new AssertionError("unexpected launch"); }
             @Override protected EmulatorStopCycle.CommandOutcome requestVendorStop(String index) { throw new AssertionError("unexpected shutdown"); }
-            @Override protected void restartAdbServer() { restarted.set(true); }
+            @Override protected boolean restartAdbServer() { restarted.set(true); return true; }
             @Override protected IDevice findDevice(String index) {
                 boolean online = restarted.get() && postRestartChecks.incrementAndGet() > 10;
                 return (IDevice) Proxy.newProxyInstance(IDevice.class.getClassLoader(), new Class<?>[] { IDevice.class },

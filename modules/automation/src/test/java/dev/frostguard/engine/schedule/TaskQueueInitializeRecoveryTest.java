@@ -150,6 +150,25 @@ class TaskQueueInitializeRecoveryTest {
         assertCloseTo(task.getScheduled(), persisted.getNextRunAt());
     }
 
+    @Test
+    void unsupportedShutdownReleasesTheSlotWithoutRecordingCompletion() {
+        AccountDescriptor profile = new AccountDescriptor(
+                null, "ADB unsupported stop " + UUID.randomUUID(), "0", false, 100L, 30L);
+        ProfileService.obtain().createAccount(profile);
+        AdbFailureInitialize task = new AdbFailureInitialize(profile);
+        RecordingQueue queue = new RecordingQueue(profile);
+        queue.adbStopStatus = dev.frostguard.engine.emulator.EmulatorStopResult.Status.UNSUPPORTED;
+        queue.enqueue(task);
+        queue.runSchedulerTick();
+        assertEquals(1, queue.slotReleaseCount);
+        assertTrue(queue.statusModel.isPaused());
+        assertTrue(task.getScheduled().isAfter(LocalDateTime.now().plusMinutes(1)));
+        DailyTask persisted = DailyTaskRepository.getRepository()
+                .findByAccountIdAndTaskType(profile.getId(), TpDailyTaskEnum.INITIALIZE);
+        assertNull(persisted.getPreviousRun());
+        assertCloseTo(task.getScheduled(), persisted.getNextRunAt());
+    }
+
     private static final class AdbFailureInitialize extends DelayedTask {
         private int executionCount;
         private AdbFailureInitialize(AccountDescriptor profile) {

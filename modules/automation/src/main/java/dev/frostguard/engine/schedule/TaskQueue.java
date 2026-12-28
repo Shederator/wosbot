@@ -928,7 +928,7 @@ public class TaskQueue {
         }
         EmulatorStopResult stop = requestIdleEmulatorStop();
         boolean released = false;
-        if (stop.confirmed()) {
+        if (stop.permitsContinuation()) {
             released = releaseBlockedProfileSlot(task);
         }
         emitErrorTask(task, "ADB recovery failed: " + failure.getMessage()
@@ -1275,9 +1275,10 @@ public class TaskQueue {
             suspended = triggerPcSleep(until);
         } else {
             EmulatorStopResult stop = requestIdleEmulatorStop();
-            suspended = stop.confirmed();
+            suspended = stop.permitsContinuation();
             if (suspended) {
-                emitInfo("Device closed until " + until);
+                emitInfo((stop.confirmed() ? "Device closed" : "Device shutdown unsupported; it may still be running")
+                        + " until " + until);
                 releaseActiveSlotLease();
             } else {
                 emitError("Emulator shutdown unconfirmed; retaining slot: " + stop.evidence());

@@ -5,7 +5,7 @@ import java.time.Duration;
 /** Coordinates a bounded vendor stop, independent observations, and one ADB fallback. */
 public final class EmulatorStopCycle {
 
-    static final Duration VENDOR_SETTLE = Duration.ofSeconds(10);
+    static final Duration VENDOR_SETTLE = Duration.ofSeconds(30);
     static final Duration ADB_SETTLE = Duration.ofSeconds(15);
     private static final long POLL_MILLIS = 500;
 
@@ -101,7 +101,7 @@ public final class EmulatorStopCycle {
         }
     }
 
-    private static Observation waitForStopped(
+    static Observation waitForStopped(
             String instanceId, Driver driver, Duration timeout) throws InterruptedException {
         long deadline = System.nanoTime() + timeout.toNanos();
         Observation latest;

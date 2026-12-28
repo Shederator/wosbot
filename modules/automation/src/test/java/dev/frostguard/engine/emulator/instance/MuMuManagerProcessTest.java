@@ -4,6 +4,8 @@ import dev.frostguard.engine.emulator.BoundedProcessRunner;
 import java.io.IOException;
 import dev.frostguard.engine.emulator.EmulatorStopCycle;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
@@ -22,6 +24,18 @@ class MuMuManagerProcessTest {
 
     @TempDir
     Path tempDir;
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void realWindowsHostProbeReturnsAConclusiveState() throws Exception {
+        MuMuEmulatorInstance instance = new MuMuEmulatorInstance("dummy") {
+            @Override
+            protected void initBridge() { }
+        };
+        EmulatorStopCycle.Probe state = instance.probeHostState("0");
+        assertTrue(state == EmulatorStopCycle.Probe.STOPPED || state == EmulatorStopCycle.Probe.RUNNING,
+                () -> "Windows host probe returned " + state);
+    }
 
     @Test
     void acceptsRunningStateWhenManagerExits() throws Exception {
