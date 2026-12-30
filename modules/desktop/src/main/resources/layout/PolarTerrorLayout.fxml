@@ -59,6 +59,14 @@
                                 <ComboBox fx:id="comboBoxPolarTerrorMarches" prefWidth="150.0" />
                             </HBox>
                             <HBox alignment="CENTER_LEFT" spacing="14">
+                                <Label styleClass="task-field-label" text="Troops" minWidth="140" />
+                                <CheckBox fx:id="checkBoxPolarOneTroop" mnemonicParsing="false"
+                                          text="Send one troop with the heroes" />
+                            </HBox>
+                            <Label styleClass="task-card-note"
+                                   text="Frees the march as soon as the fight ends. The rally then depends on joiners to win it."
+                                   wrapText="true" />
+                            <HBox alignment="CENTER_LEFT" spacing="14">
                                 <Label styleClass="task-field-label" text="Stamina Reserve" minWidth="140" />
                                 <TextField fx:id="textFieldPolarStaminaReserve" prefWidth="150.0" />
                             </HBox>

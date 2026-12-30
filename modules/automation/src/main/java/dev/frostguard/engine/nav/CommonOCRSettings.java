@@ -84,7 +84,7 @@ public final class CommonOCRSettings {
                     .charWhitelist("0123456789")
                     .textLayout(TextLayout.SINGLE_LINE)
                     .stripBackground(true)
-                    .setTextColor(new Color(66, 84, 108))
+                    .setTextColor(new Color(71, 106, 143))
                     .build();
 
     // special rewards heading: "Special Rewards (8 left)" in white on a blue section bar

@@ -267,6 +267,12 @@ public class MarchHelper {
         return true;
     }
 
+    /** Whether the heroes of a visible formation are marching. An unreadable frame counts as no. */
+    public boolean areFormationHeroesOut(int flagNumber) {
+        FormationFrame frame = captureFormationFrame(flagNumber);
+        return frame != null && FormationSlotStateClassifier.heroesAreOut(frame.image(), flagNumber);
+    }
+
     // Locating every padlock across the strip and mapping each to its nearest slot is immune to the
     // few pixels of tile drift; a per-slot window would leave a 58px template barely any room to slide.
     private FormationFrame captureFormationFrame(int flagNumber) {

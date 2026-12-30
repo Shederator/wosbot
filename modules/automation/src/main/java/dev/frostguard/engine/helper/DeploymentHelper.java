@@ -2,9 +2,11 @@ package dev.frostguard.engine.helper;
 
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
+import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.emulator.EmulatorController;
+import dev.frostguard.engine.helper.TemplateSearchHelper.ScreenTarget;
 import dev.frostguard.engine.input.TapInteractionService;
 import dev.frostguard.engine.input.TapJitterPolicy;
 import dev.frostguard.engine.nav.CommonGameAreas;
@@ -33,10 +35,21 @@ public class DeploymentHelper {
     public static final int MAX_ATTACK_STAMINA_COST = 10;
     public static final int MAX_RALLY_STAMINA_COST = 25;
 
+    /** Known results of a rally flow, for {@link TemplateSearchHelper#awaitSettled}. */
+    public static final ScreenTarget NO_TROOPS_NOTICE = ScreenTarget.within(
+            TemplatesEnum.RALLY_TROOP_TRAINING_BUTTON, CommonGameAreas.RALLY_TROOP_TRAINING_AREA, 85);
+    public static final ScreenTarget MARCH_QUEUE_FULL_POPUP = ScreenTarget.within(
+            TemplatesEnum.RALLY_MARCH_QUEUE_FULL, CommonGameAreas.RALLY_MARCH_QUEUE_FULL_AREA, 85);
+    public static final ScreenTarget SAME_TARGET_DIALOG = ScreenTarget.within(
+            TemplatesEnum.TROOPS_ALREADY_MARCHING, CommonGameAreas.SAME_TARGET_DIALOG_AREA, 90);
+    public static final ScreenTarget EQUALIZE_BUTTON = ScreenTarget.within(
+            TemplatesEnum.RALLY_EQUALIZE_BUTTON, CommonGameAreas.RALLY_BOTTOM_BUTTON_BAR, 90);
+
     // A red cost measures ~440 matching pixels, a white one exactly 0, so the bar can sit low.
     private static final int COST_RED_PIXEL_MIN = 10;
     // The ticked preparation option shows ~390 green pixels; the three others show none.
     private static final int SET_TIME_TICK_PIXEL_MIN = 50;
+    private static final long LINEUP_CHANGE_TIMEOUT_MS = 3_000;
 
     private final EmulatorController emu;
     private final String device;
@@ -145,11 +158,43 @@ public class DeploymentHelper {
         }
     }
 
+    /** Deploy is blue while the lineup holds troops and grey when it holds none. */
+    static boolean isDeployEnabled(BufferedImage frame) {
+        AreaData face = CommonGameAreas.RALLY_DEPLOY_BUTTON_FACE;
+        int blue = PixelStats.count(frame, face, GameColors::isMarchQueueIconBlue);
+        int size = (face.bottomRight().getX() - face.topLeft().getX())
+                * (face.bottomRight().getY() - face.topLeft().getY());
+        return blue * 2 > size;
+    }
+
+    /**
+     * Reduces the current lineup to a single troop and keeps its heroes.
+     *
+     * @return false when the troops were not seen leaving or the one troop was not seen joining
+     */
+    public boolean keepOneTroop() {
+        taps.tapInside(CommonGameAreas.RALLY_WITHDRAW_ALL_BUTTON);
+        if (!awaitDeployEnabled(false)) {
+            log.warn("One troop: the lineup still shows troops after Withdraw All");
+            return false;
+        }
+        taps.tapInside(CommonGameAreas.RALLY_FIRST_TROOP_PLUS);
+        if (!awaitDeployEnabled(true)) {
+            log.warn("One troop: no troop joined the emptied lineup");
+            return false;
+        }
+        log.info("One troop: lineup reduced to a single troop");
+        return true;
+    }
+
+    private boolean awaitDeployEnabled(boolean expected) {
+        return templates.awaitFrame(LINEUP_CHANGE_TIMEOUT_MS, frame -> isDeployEnabled(frame) == expected);
+    }
+
     /** The formation screen offers to train troops instead of deploying them: there are none to send. */
     public boolean hasNoDeployableTroops() {
         ImageSearchResultData trainButton = templates.locatePattern(
-                TemplatesEnum.RALLY_TROOP_TRAINING_BUTTON,
-                search(CommonGameAreas.RALLY_TROOP_TRAINING_AREA, 2, 85));
+                NO_TROOPS_NOTICE.template(), search(NO_TROOPS_NOTICE, 2));
         if (trainButton.isFound()) {
             log.warn("No deployable troops: Troop Training button at " + trainButton.getPoint()
                     + " score=" + trainButton.getMatchScore());
@@ -161,8 +206,7 @@ public class DeploymentHelper {
     /** A popup after pressing Rally means every march queue is occupied. Closes it when present. */
     public boolean isMarchQueueFull() {
         ImageSearchResultData popup = templates.locatePattern(
-                TemplatesEnum.RALLY_MARCH_QUEUE_FULL,
-                search(CommonGameAreas.RALLY_MARCH_QUEUE_FULL_AREA, 2, 85));
+                MARCH_QUEUE_FULL_POPUP.template(), search(MARCH_QUEUE_FULL_POPUP, 2));
         if (!popup.isFound()) {
             return false;
         }
@@ -177,8 +221,7 @@ public class DeploymentHelper {
      */
     public boolean isSameTargetDialog() {
         ImageSearchResultData dialog = templates.locatePattern(
-                TemplatesEnum.TROOPS_ALREADY_MARCHING,
-                search(CommonGameAreas.SAME_TARGET_DIALOG_AREA, 2, 90));
+                SAME_TARGET_DIALOG.template(), search(SAME_TARGET_DIALOG, 2));
         if (dialog.isFound()) {
             log.warn("Same-target confirmation at " + dialog.getPoint() + " score=" + dialog.getMatchScore());
             return true;
@@ -220,8 +263,7 @@ public class DeploymentHelper {
     /** Equalises the troop sliders. Its x shifts with the Balance button, so it is matched, not tapped blind. */
     public boolean tapEqualize() {
         ImageSearchResultData equalize = templates.locatePattern(
-                TemplatesEnum.RALLY_EQUALIZE_BUTTON,
-                search(CommonGameAreas.RALLY_BOTTOM_BUTTON_BAR, 3, 90));
+                EQUALIZE_BUTTON.template(), search(EQUALIZE_BUTTON, 3));
         if (!equalize.isFound()) {
             log.warn("Equalize button not found in the bottom button bar");
             return false;
@@ -233,6 +275,10 @@ public class DeploymentHelper {
     private BufferedImage captureImage() {
         RawImageData frame = emu.captureScreen(device);
         return dev.frostguard.vision.convert.ImageConverter.toBufferedImage(frame);
+    }
+
+    private static TemplateSearchHelper.SearchConfig search(ScreenTarget target, int attempts) {
+        return search(target.area(), attempts, target.threshold());
     }
 
     private static TemplateSearchHelper.SearchConfig search(

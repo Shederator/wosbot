@@ -35,4 +35,10 @@ public final class RallyFlagCoordinates {
         return AreaData.of(centreX - SLOT_HALF_WIDTH, SLOT_TOP_Y,
                 centreX + SLOT_HALF_WIDTH, SLOT_BOTTOM_Y);
     }
+
+    /** Around the upper right corner of the tile, where the game marks a formation whose heroes are marching. */
+    public static AreaData heroesOutBadgeForFlag(int flagNumber) {
+        int centreX = pointForFlag(flagNumber).getX();
+        return AreaData.of(centreX - 1, 76, centreX + 44, 134);
+    }
 }

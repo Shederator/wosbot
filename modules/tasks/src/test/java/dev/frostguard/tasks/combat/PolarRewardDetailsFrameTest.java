@@ -1,18 +1,23 @@
 package dev.frostguard.tasks.combat;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
 import javax.imageio.ImageIO;
 
+import dev.frostguard.api.configs.TemplatesEnum;
+import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.engine.nav.CommonOCRSettings;
+import dev.frostguard.vision.match.OpenCvPatternLocator;
 import dev.frostguard.vision.ocr.OcrEngine;
 import dev.frostguard.vision.ocr.OcrException;
 import org.junit.jupiter.api.Test;
@@ -48,6 +53,17 @@ class PolarRewardDetailsFrameTest {
 
         assertTrue(normalize(specialRewards).matches(".*specialrewards\\(?10left.*"),
                 () -> "Special Rewards OCR='" + specialRewards + "'");
+    }
+
+    @Test
+    void openRewardDetailsHideTheIconThatConfirmsTheDialogHasClosed() throws IOException {
+        OpenCvPatternLocator.loadNativeLibrary();
+        for (String resource : List.of("/polarterror/reward-details-expert-bonus-20261112.png",
+                "/polarterror/reward-details-without-expert-bonus-20261113.png")) {
+            assertFalse(OpenCvPatternLocator.locatePattern(rawRgba(loadFrame(resource)),
+                    TemplatesEnum.POLAR_TERROR_TAB_MAGNIFYING_GLASS_ICON.getTemplate(),
+                    new PointData(0, 0), new PointData(720, 1280), 90).isFound(), resource);
+        }
     }
 
     private static BufferedImage loadFrame() throws IOException {
