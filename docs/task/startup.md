@@ -135,6 +135,13 @@ selection or identity check saves a best-effort startup snapshot and puts the
 profile on a fifteen-minute cooldown. The retry preserves completion history,
 and queued routines wait for Initialize to pass before resuming.
 
+The sections under the Chief Profile card (Gift Showcase, Collection Gallery)
+push it up, so the ID and name rows sit at different heights on different
+accounts. The copy button beside the ID locates both rows. Without a match the
+usual positions are read, and the exact identity comparison still decides.
+Evidence: the redacted `profile/chief-profile-card-*-redacted.png` frames, at
+720x1280. Heights other than these three are unverified.
+
 Opening Chief Profile can show a `You're getting popular!` like notice that
 hides Settings and the identity fields. Whenever Chief Profile is opened (for
 the identity check, the post-switch check, or the switch itself) and Settings is
