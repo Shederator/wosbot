@@ -11,6 +11,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BoundedProcessRunnerTest {
 
+    // The child JVM must start and print its PID before the timeout. Startup alone can exceed 200 ms.
+    private static final Duration BLOCKED_CHILD_TIMEOUT = Duration.ofSeconds(3);
+    // Leaves room for a slow host while staying well below the child's 30-second sleep.
+    private static final Duration KILL_DEADLINE = Duration.ofSeconds(10);
+
     @Test
     void capturesMergedOutputAfterSuccessfulExit() throws Exception {
         BoundedProcessRunner.ProcessResult result = BoundedProcessRunner.run(
@@ -27,10 +32,10 @@ class BoundedProcessRunnerTest {
         long startedAt = System.nanoTime();
 
         BoundedProcessRunner.ProcessResult result = BoundedProcessRunner.run(
-                childProcess("block"), Duration.ofMillis(200));
+                childProcess("block"), BLOCKED_CHILD_TIMEOUT);
 
         assertTrue(result.timedOut());
-        assertTrue(Duration.ofNanos(System.nanoTime() - startedAt).compareTo(Duration.ofSeconds(3)) < 0);
+        assertTrue(Duration.ofNanos(System.nanoTime() - startedAt).compareTo(KILL_DEADLINE) < 0);
         long childPid = Long.parseLong(result.output().trim());
         assertFalse(ProcessHandle.of(childPid).map(ProcessHandle::isAlive).orElse(false));
     }
