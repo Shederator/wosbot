@@ -40,7 +40,7 @@ public class SkipTutorialRoutine extends DelayedTask {
 
         if (!isStarted) {
             InitializeRoutine.awaitEmulatorRunning(
-                    () -> emuManager.isRunning(EMULATOR_NUMBER),
+                    () -> emuManager.isReadyForUse(EMULATOR_NUMBER),
                     () -> {
                         logInfo("Emulator not found. Attempting to start it...");
                         emuManager.launchEmulator(EMULATOR_NUMBER);

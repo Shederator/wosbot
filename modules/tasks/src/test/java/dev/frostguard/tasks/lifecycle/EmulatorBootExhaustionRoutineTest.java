@@ -147,7 +147,7 @@ class EmulatorBootExhaustionRoutineTest {
 
         @Override protected void initBridge() { }
         @Override protected String getDeviceSerial(String idx) { return "synthetic-" + idx; }
-        @Override public void closeEmulator(String idx) { throw new AssertionError("No shutdown expected"); }
+        @Override protected dev.frostguard.engine.emulator.EmulatorStopCycle.CommandOutcome requestVendorStop(String idx) { throw new AssertionError("No shutdown expected"); }
         @Override public RawImageData captureScreenshot(String idx) { return null; }
 
         @Override

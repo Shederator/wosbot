@@ -82,6 +82,105 @@ class TaskQueueInitializeRecoveryTest {
     }
 
     @Test
+    void initializeCooldownRetainsSlotAfterUnconfirmedShutdownDuringCleanup() {
+        AccountDescriptor profile = new AccountDescriptor(
+                null, "Initialize unknown stop " + UUID.randomUUID(), "0", false, 100L, 30L);
+        ProfileService.obtain().createAccount(profile);
+        LocalDateTime retryAt = LocalDateTime.now().plusMinutes(15).truncatedTo(ChronoUnit.SECONDS);
+        UnknownOverlayCooldownInitialize task = new UnknownOverlayCooldownInitialize(profile, retryAt);
+        RecordingQueue queue = new RecordingQueue(profile);
+        queue.unconfirmedStop = true;
+        queue.enqueue(task);
+        queue.runSchedulerTick();
+        assertEquals(0, queue.slotReleaseCount);
+        assertTrue(queue.statusModel.isPaused());
+        assertCloseTo(retryAt, task.getScheduled());
+        DailyTask persisted = DailyTaskRepository.getRepository()
+                .findByAccountIdAndTaskType(profile.getId(), TpDailyTaskEnum.INITIALIZE);
+        assertNull(persisted.getPreviousRun());
+        assertCloseTo(retryAt, persisted.getNextRunAt());
+        queue.runSchedulerTick();
+        assertEquals(1, task.executionCount);
+    }
+
+    @Test
+    void exhaustedAdbRecoveryDefersInitializeAndReleasesOnlyConfirmedStop() {
+        AccountDescriptor profile = new AccountDescriptor(
+                null, "ADB recovery " + UUID.randomUUID(), "0", false, 100L, 30L);
+        ProfileService.obtain().createAccount(profile);
+        AdbFailureInitialize task = new AdbFailureInitialize(profile);
+        RecordingQueue queue = new RecordingQueue(profile);
+        DelayedTaskRegistry.registerFactory((type, account) -> new AdbFailureInitialize(account));
+        try {
+            queue.enqueue(task);
+            LocalDateTime before = LocalDateTime.now();
+            queue.runSchedulerTick();
+            assertEquals(1, task.executionCount);
+            assertTrue(queue.statusModel.isPaused());
+            assertTrue(task.isRecurring());
+            assertTrue(task.getScheduled().isAfter(before.plusMinutes(1)));
+            assertEquals(1, queue.slotReleaseCount);
+            DailyTask persisted = DailyTaskRepository.getRepository()
+                    .findByAccountIdAndTaskType(profile.getId(), TpDailyTaskEnum.INITIALIZE);
+            assertNull(persisted.getPreviousRun());
+            assertCloseTo(task.getScheduled(), persisted.getNextRunAt());
+            queue.runSchedulerTick();
+            assertEquals(1, task.executionCount);
+        } finally {
+            DelayedTaskRegistry.registerFactory(null);
+        }
+    }
+
+    @Test
+    void exhaustedAdbRecoveryRetainsSlotWhenShutdownIsUnconfirmed() {
+        AccountDescriptor profile = new AccountDescriptor(
+                null, "ADB unknown stop " + UUID.randomUUID(), "0", false, 100L, 30L);
+        ProfileService.obtain().createAccount(profile);
+        AdbFailureInitialize task = new AdbFailureInitialize(profile);
+        RecordingQueue queue = new RecordingQueue(profile);
+        queue.adbStopStatus = dev.frostguard.engine.emulator.EmulatorStopResult.Status.UNCONFIRMED;
+        queue.enqueue(task);
+        queue.runSchedulerTick();
+        assertTrue(queue.statusModel.isPaused());
+        assertTrue(task.getScheduled().isAfter(LocalDateTime.now().plusMinutes(1)));
+        assertEquals(0, queue.slotReleaseCount);
+        DailyTask persisted = DailyTaskRepository.getRepository()
+                .findByAccountIdAndTaskType(profile.getId(), TpDailyTaskEnum.INITIALIZE);
+        assertNull(persisted.getPreviousRun());
+        assertCloseTo(task.getScheduled(), persisted.getNextRunAt());
+    }
+
+    @Test
+    void unsupportedShutdownReleasesTheSlotWithoutRecordingCompletion() {
+        AccountDescriptor profile = new AccountDescriptor(
+                null, "ADB unsupported stop " + UUID.randomUUID(), "0", false, 100L, 30L);
+        ProfileService.obtain().createAccount(profile);
+        AdbFailureInitialize task = new AdbFailureInitialize(profile);
+        RecordingQueue queue = new RecordingQueue(profile);
+        queue.adbStopStatus = dev.frostguard.engine.emulator.EmulatorStopResult.Status.UNSUPPORTED;
+        queue.enqueue(task);
+        queue.runSchedulerTick();
+        assertEquals(1, queue.slotReleaseCount);
+        assertTrue(queue.statusModel.isPaused());
+        assertTrue(task.getScheduled().isAfter(LocalDateTime.now().plusMinutes(1)));
+        DailyTask persisted = DailyTaskRepository.getRepository()
+                .findByAccountIdAndTaskType(profile.getId(), TpDailyTaskEnum.INITIALIZE);
+        assertNull(persisted.getPreviousRun());
+        assertCloseTo(task.getScheduled(), persisted.getNextRunAt());
+    }
+
+    private static final class AdbFailureInitialize extends DelayedTask {
+        private int executionCount;
+        private AdbFailureInitialize(AccountDescriptor profile) {
+            super(profile, TpDailyTaskEnum.INITIALIZE);
+        }
+        @Override protected void execute() {
+            executionCount++;
+            throw new dev.frostguard.engine.error.ADBConnectionException("device offline");
+        }
+    }
+
+    @Test
     void verifiedOverlayRecoveryCompletesInitializeWithoutQueueRetry() {
         AccountDescriptor profile = new AccountDescriptor(
                 null, "Initialize overlay " + UUID.randomUUID(), "0", false, 100L, 30L);
@@ -293,6 +392,9 @@ class TaskQueueInitializeRecoveryTest {
 
     private static final class RecordingQueue extends TaskQueue {
 
+        private dev.frostguard.engine.emulator.EmulatorStopResult.Status adbStopStatus =
+                dev.frostguard.engine.emulator.EmulatorStopResult.Status.CONFIRMED_STOPPED;
+        private boolean unconfirmedStop;
         private int slotAcquisitionCount;
         private int gameStopCount;
         private int slotReleaseCount;
@@ -305,9 +407,21 @@ class TaskQueueInitializeRecoveryTest {
         }
 
         @Override
+        protected dev.frostguard.engine.emulator.EmulatorStopResult requestIdleEmulatorStop() {
+            return new dev.frostguard.engine.emulator.EmulatorStopResult(
+                    adbStopStatus,
+                    dev.frostguard.engine.emulator.EmulatorStopResult.Method.VENDOR, "stopped");
+        }
+
+        @Override
         protected void acquireSlot() {
             slotAcquisitionCount++;
             markSlotAcquired();
+        }
+
+        @Override
+        protected boolean hasUnconfirmedEmulatorStop() {
+            return unconfirmedStop;
         }
 
         @Override

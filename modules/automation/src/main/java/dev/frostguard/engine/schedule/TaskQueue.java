@@ -31,6 +31,7 @@ import dev.frostguard.api.domain.ProfileStatusData;
 import dev.frostguard.api.domain.TaskQueueStatusData;
 import dev.frostguard.api.domain.TaskStateData;
 import dev.frostguard.engine.emulator.EmulatorController;
+import dev.frostguard.engine.emulator.EmulatorStopResult;
 import dev.frostguard.engine.emulator.QueuePositionListener;
 import dev.frostguard.engine.error.ADBConnectionException;
 import dev.frostguard.engine.error.ActionRequiredContext;
@@ -79,6 +80,7 @@ public class TaskQueue {
     private volatile AccountDescriptor profile;
     private volatile ExecutionContext   runningContext;
     private volatile LocalDateTime      sessionOrigin;
+    private volatile LocalDateTime      nextSessionStopAttemptAt;
     private volatile String             profileCooldownStatus;
     // Changed by pernerch | Date: 2026-07-04 | Why: ensure first startup cycle runs Initialize regardless of idle heuristics.
     private volatile boolean    forceInitialInitialize = true;
@@ -898,11 +900,41 @@ public class TaskQueue {
         } else if (ex instanceof ProfileInReconnectStateException) {
             onReconnectNeeded((ProfileInReconnectStateException) ex);
         } else if (ex instanceof ADBConnectionException) {
-            emitErrorTask(task, "ADB error: " + ex.getMessage());
-            enqueue(DelayedTaskRegistry.create(TpDailyTaskEnum.INITIALIZE, profile));
+            deferAfterAdbFailure(task, ex);
+
         } else {
             routeUnexpectedFailure(task, ex);
         }
+    }
+
+    private void deferAfterAdbFailure(DelayedTask task, Exception failure) {
+        LocalDateTime retryAt = LocalDateTime.now().plusMinutes(15);
+        DelayedTask initialize;
+        if (task.getTpTask() == TpDailyTaskEnum.INITIALIZE) {
+            initialize = task;
+        } else {
+            if (task.isRecurring()) {
+                task.reschedule(retryAt);
+            }
+            initialize = DelayedTaskRegistry.create(TpDailyTaskEnum.INITIALIZE, profile);
+        }
+        applyProfileCooldown(initialize, statusModel, retryAt);
+        idleWakeInitializationPending = true;
+        idleWakeInitializationForceNow = false;
+        profileCooldownStatus = "COOLDOWN - ADB recovery failed - retry " + retryAt.format(TS_FMT);
+        if (initialize != task) {
+            enqueue(initialize);
+            recordScheduleAdjustment(initialize);
+        }
+        EmulatorStopResult stop = requestIdleEmulatorStop();
+        boolean released = false;
+        if (stop.permitsContinuation()) {
+            released = releaseBlockedProfileSlot(task);
+        }
+        emitErrorTask(task, "ADB recovery failed: " + failure.getMessage()
+                + "; retryAt=" + retryAt.format(TS_FMT) + "; shutdown=" + stop.status()
+                + "; slotReleased=" + released + "; evidence=" + stop.evidence());
+        broadcastStatus(profileCooldownStatus);
     }
 
     private void routeUnexpectedFailure(DelayedTask task, Exception failure) {
@@ -949,8 +981,10 @@ public class TaskQueue {
                 + cooldown.getMessage() + " - retry " + retryAt.format(TS_FMT);
 
         boolean gameStopped = stopBlockedGameProcess(task);
-        boolean slotReleased = releaseBlockedProfileSlot(task);
+        boolean shutdownUnconfirmed = hasUnconfirmedEmulatorStop();
+        boolean slotReleased = !shutdownUnconfirmed && releaseBlockedProfileSlot(task);
         emitInfoTask(task, "Cooldown resources settled: gameStopped=" + gameStopped
+                + ", shutdownUnconfirmed=" + shutdownUnconfirmed
                 + ", slotReleased=" + slotReleased
                 + ", retryAt=" + retryAt.format(TS_FMT));
         if (immediatelyActionRequired) {
@@ -1027,6 +1061,10 @@ public class TaskQueue {
         }
         return "profile-cooldown." + task.getTpTask().name().toLowerCase(java.util.Locale.ROOT)
                 + "." + normalized;
+    }
+
+    protected boolean hasUnconfirmedEmulatorStop() {
+        return deviceBridge.hasUnconfirmedStop(profile.getEmulatorNumber());
     }
 
     protected boolean stopBlockedGameProcess(DelayedTask task) {
@@ -1226,20 +1264,32 @@ public class TaskQueue {
                                           LocalDateTime scheduledAt) {
     }
 
-    protected void suspendDevice(LocalDateTime until, boolean freeSlot) {
+    protected boolean suspendDevice(LocalDateTime until, boolean freeSlot) {
         IdleBehaviorEnum policy = resolveIdleBehavior();
+        boolean suspended = true;
         if (policy == IdleBehaviorEnum.SEND_TO_BACKGROUND) {
             deviceBridge.sendGameToBackground(profile.getEmulatorNumber());
             emitInfo("Device sent to background until " + until);
             if (freeSlot) { releaseActiveSlotLease(); emitInfo("Slot released"); }
         } else if (policy == IdleBehaviorEnum.PC_SLEEP) {
-            triggerPcSleep(until);
+            suspended = triggerPcSleep(until);
         } else {
-            deviceBridge.closeEmulator(profile.getEmulatorNumber());
-            emitInfo("Device closed until " + until);
-            releaseActiveSlotLease();
+            EmulatorStopResult stop = requestIdleEmulatorStop();
+            suspended = stop.permitsContinuation();
+            if (suspended) {
+                emitInfo((stop.confirmed() ? "Device closed" : "Device shutdown unsupported; it may still be running")
+                        + " until " + until);
+                releaseActiveSlotLease();
+            } else {
+                emitError("Emulator shutdown unconfirmed; retaining slot: " + stop.evidence());
+            }
         }
-        broadcastStatus("Idle till " + DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").format(until));
+        if (suspended) {
+            broadcastStatus("Idle till " + DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").format(until));
+        } else {
+            broadcastStatus("Emulator shutdown unconfirmed");
+        }
+        return suspended;
     }
 
     private boolean enforceSessionCap() {
@@ -1255,9 +1305,14 @@ public class TaskQueue {
         int cap = Math.max(1, Optional.ofNullable(cfg)
                 .map(c -> c.get(ConfigurationKeyEnum.PROFILE_MAX_ACTIVE_TIME_MINUTES_INT.name())).map(Integer::parseInt)
                 .orElse(Integer.parseInt(ConfigurationKeyEnum.PROFILE_MAX_ACTIVE_TIME_MINUTES_INT.getDefaultValue())));
+        if (nextSessionStopAttemptAt != null && LocalDateTime.now().isBefore(nextSessionStopAttemptAt)) {
+            finishIdleSchedulerTick();
+            return true;
+        }
         if (LocalDateTime.now().isBefore(sessionOrigin.plusMinutes(cap))) return false;
         emitInfo("Max session time (" + cap + " min) reached - forcing idle");
-        suspendDevice(statusModel.getDelayUntil(), true);
+        boolean suspended = suspendDevice(statusModel.getDelayUntil(), true);
+        nextSessionStopAttemptAt = suspended ? null : LocalDateTime.now().plusMinutes(1);
         statusModel.setIdleTimeExceeded(true);
         return true;
     }
@@ -1338,13 +1393,25 @@ public class TaskQueue {
         return profileCooldownStatus;
     }
 
-    private void triggerPcSleep(LocalDateTime wakeAt) {
-        if (!dev.frostguard.api.platform.PlatformPaths.isWindows()) {
+    protected EmulatorStopResult requestIdleEmulatorStop() {
+        return deviceBridge.closeEmulator(profile.getEmulatorNumber());
+    }
+
+    protected boolean supportsPcSleep() {
+        return dev.frostguard.api.platform.PlatformPaths.isWindows();
+    }
+
+    boolean triggerPcSleep(LocalDateTime wakeAt) {
+        if (!supportsPcSleep()) {
             emitError("PC sleep idle policy is only supported on Windows");
-            return;
+            return false;
         }
         try {
-            deviceBridge.closeEmulator(profile.getEmulatorNumber());
+            EmulatorStopResult stop = requestIdleEmulatorStop();
+            if (!stop.confirmed()) {
+                emitError("PC sleep cancelled; emulator shutdown unconfirmed: " + stop.evidence());
+                return false;
+            }
             releaseActiveSlotLease();
             LocalDateTime wake = wakeAt.minusMinutes(1);
             if (wake.isBefore(LocalDateTime.now())) wake = LocalDateTime.now().plusMinutes(1);
@@ -1372,7 +1439,11 @@ public class TaskQueue {
                     "[System.Windows.Forms.Application]::SetSuspendState('Suspend',$false,$false)\n");
             new ProcessBuilder("powershell.exe","-NoProfile","-ExecutionPolicy","Bypass","-File",ss.toString()).start();
             System.exit(0);
-        } catch (Exception ex) { emitError("PC sleep scheduling error: " + ex.getMessage()); }
+            return true;
+        } catch (Exception ex) {
+            emitError("PC sleep scheduling error: " + ex.getMessage());
+            return false;
+        }
     }
 
     private String resolveDesktopJarForAutostart() throws java.io.IOException {

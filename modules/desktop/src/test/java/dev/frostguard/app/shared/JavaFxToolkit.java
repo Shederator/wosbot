@@ -36,5 +36,6 @@ public final class JavaFxToolkit {
         CountDownLatch started = new CountDownLatch(1);
         Platform.startup(started::countDown);
         assertTrue(started.await(10, TimeUnit.SECONDS), "JavaFX toolkit did not start");
+        Platform.setImplicitExit(false);
     }
 }

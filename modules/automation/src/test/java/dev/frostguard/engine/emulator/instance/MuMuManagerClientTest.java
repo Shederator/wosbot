@@ -158,19 +158,16 @@ class MuMuManagerClientTest {
     }
 
     @Test
-    void exposesRejectedLaunchAndShutdownToBackendCallers() {
-        for (boolean launch : List.of(true, false)) {
-            Script script = new Script(STOPPED_INFO, "{\"errcode\":-1}");
-            MuMuEmulatorInstance backend = backend(script.client);
-            assertThrows(IllegalStateException.class, () -> {
-                if (launch) {
-                    backend.launchEmulator("0");
-                } else {
-                    backend.closeEmulator("0");
-                }
-            });
-            assertEquals(2, script.commands.size());
-        }
+    void exposesRejectedLaunchAndShutdownToBackendCallers() throws Exception {
+        Script launch = new Script(STOPPED_INFO, "{\"errcode\":-1}");
+        MuMuEmulatorInstance launchBackend = backend(launch.client);
+        assertThrows(IllegalStateException.class, () -> launchBackend.launchEmulator("0"));
+        assertEquals(2, launch.commands.size());
+
+        Script shutdown = new Script(STOPPED_INFO, "{\"errcode\":-1}");
+        MuMuEmulatorInstance shutdownBackend = backend(shutdown.client);
+        assertFalse(shutdownBackend.requestVendorStop("0").accepted());
+        assertEquals(2, shutdown.commands.size());
     }
 
     @Test

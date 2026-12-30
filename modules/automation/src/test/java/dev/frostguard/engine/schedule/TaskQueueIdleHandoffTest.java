@@ -504,12 +504,13 @@ class TaskQueueIdleHandoffTest {
         }
 
         @Override
-        protected void suspendDevice(LocalDateTime until, boolean freeSlot) {
+        protected boolean suspendDevice(LocalDateTime until, boolean freeSlot) {
             suspendCalled = true;
             events.add("suspend");
             if (freeSlot) {
                 releaseActiveSlotLease();
             }
+            return true;
         }
 
         @Override

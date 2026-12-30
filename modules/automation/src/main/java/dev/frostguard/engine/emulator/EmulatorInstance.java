@@ -1,6 +1,10 @@
 package dev.frostguard.engine.emulator;
 
 import java.io.*;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.ConnectException;
+import java.net.SocketTimeoutException;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
@@ -11,6 +15,7 @@ import java.util.function.Supplier;
 import dev.frostguard.vision.ocr.OcrEngine;
 import dev.frostguard.api.configs.GameVersionEnum;
 import dev.frostguard.engine.error.ADBConnectionException;
+import dev.frostguard.engine.diagnostics.EmulatorShutdownDiagnostics;
 import dev.frostguard.api.domain.*;
 import com.android.ddmlib.*;
 import dev.frostguard.vision.ocr.OcrException;
@@ -38,12 +43,136 @@ public abstract class EmulatorInstance {
     private final ConcurrentHashMap<String, Boolean>      runCache  = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Long>         runExpiry = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, RawImageData> lastFrame = new ConcurrentHashMap<>();
+    private Set<String> unconfirmedStops = ConcurrentHashMap.newKeySet();
     private final ReentrantLock bridgeMtx = new ReentrantLock();
 
     protected abstract String  getDeviceSerial(String idx);
     public    abstract void    launchEmulator(String idx);
-    public    abstract void    closeEmulator(String idx);
     public    abstract boolean isRunning(String idx);
+
+    protected EmulatorStopCycle.CommandOutcome requestVendorStop(String idx) throws InterruptedException {
+        return EmulatorStopCycle.CommandOutcome.failure("Vendor shutdown is unsupported");
+    }
+
+    protected EmulatorStopCycle.Probe probeVendorState(String idx) throws InterruptedException {
+        return EmulatorStopCycle.Probe.UNKNOWN;
+    }
+
+    protected EmulatorStopCycle.Probe probeHostState(String idx) throws InterruptedException {
+        return EmulatorStopCycle.Probe.UNSUPPORTED;
+    }
+
+    protected boolean supportsVerifiedStop() {
+        return true;
+    }
+
+    public final EmulatorStopResult closeEmulator(String idx) {
+        if (!supportsVerifiedStop()) {
+            EmulatorStopResult unsupported = new EmulatorStopResult(EmulatorStopResult.Status.UNSUPPORTED,
+                    EmulatorStopResult.Method.NONE, "Verified shutdown is unsupported by this backend");
+            recordStopResult(idx, unsupported);
+            LOG.warn("Emulator {} shutdown is unsupported; the instance may still be running", idx);
+            return unsupported;
+        }
+        EmulatorStopResult result = EmulatorStopCycle.stop(idx, stopDriver());
+        if (result.confirmed()) {
+            unconfirmedStops.remove(idx);
+            LOG.info("Emulator {} shutdown confirmed by {}: {}", idx, result.method(), result.evidence());
+            disconnectStoppedDevice(idx);
+        } else {
+            unconfirmedStops.add(idx);
+            LOG.error("Emulator {} shutdown {}: {}", idx, result.status(), result.evidence());
+        }
+        invalidateAllCaches(idx);
+        return result;
+    }
+
+    private void disconnectStoppedDevice(String idx) {
+        try {
+            String serial = getDeviceSerial(idx);
+            BoundedProcessRunner.ProcessResult result = BoundedProcessRunner.run(
+                    new ProcessBuilder(adbPath(), "disconnect", serial), Duration.ofSeconds(5));
+            if (result.timedOut() || result.exitCode() != 0) {
+                LOG.warn("ADB disconnect for {} failed: timeout={}, exit={}",
+                        serial, result.timedOut(), result.exitCode());
+            }
+        } catch (IOException | RuntimeException failure) {
+            LOG.warn("ADB disconnect for emulator {} failed: {}", idx, failure.getMessage());
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            LOG.warn("ADB disconnect for emulator {} interrupted", idx);
+        }
+    }
+
+    private EmulatorStopCycle.Driver stopDriver() {
+        return new EmulatorStopCycle.Driver() {
+            @Override
+            public EmulatorStopCycle.CommandOutcome requestVendorStop(String instanceId)
+                    throws InterruptedException {
+                return EmulatorInstance.this.requestVendorStop(instanceId);
+            }
+
+            @Override
+            public EmulatorStopCycle.Observation observe(String instanceId)
+                    throws InterruptedException {
+                return new EmulatorStopCycle.Observation(
+                        probeVendorState(instanceId),
+                        probeAdbState(instanceId),
+                        probeHostState(instanceId));
+            }
+
+            @Override
+            public EmulatorStopCycle.CommandOutcome requestAdbPowerOff(String instanceId)
+                    throws InterruptedException {
+                return adbPowerOff(instanceId);
+            }
+
+            @Override
+            public String captureAnomaly(String instanceId) {
+                EmulatorShutdownDiagnostics.CaptureResult capture =
+                        EmulatorShutdownDiagnostics.capture(EmulatorInstance.this, instanceId);
+                return "snapshot=" + capture.emulatorPath().orElse("unavailable")
+                        + ", desktopSnapshot=" + capture.desktopPath().orElse("unavailable")
+                        + ", snapshotFailure=" + capture.emulatorFailure()
+                        + ", desktopSnapshotFailure=" + capture.desktopFailure();
+            }
+        };
+    }
+
+    public final boolean hasUnconfirmedStop(String idx) {
+        return unconfirmedStops.contains(idx);
+    }
+
+    final void recordStopResult(String idx, EmulatorStopResult result) {
+        if (result.permitsContinuation()) {
+            unconfirmedStops.remove(idx);
+        } else {
+            unconfirmedStops.add(idx);
+        }
+    }
+
+    final void inheritStopGate(EmulatorInstance previous) {
+        if (previous != null) {
+            unconfirmedStops = previous.unconfirmedStops;
+        }
+    }
+
+    public final EmulatorStartupCleanup.Result cleanupStaleInstanceAtStartup(String idx) {
+        if (!supportsVerifiedStop()) {
+            return new EmulatorStartupCleanup.Result(EmulatorStartupCleanup.Status.NO_LIVE_ADB_DEVICE,
+                    "Verified shutdown is unsupported by this backend");
+        }
+        EmulatorStartupCleanup.Result result = EmulatorStartupCleanup.clean(idx, stopDriver());
+        invalidateAllCaches(idx);
+        if (result.status() == EmulatorStartupCleanup.Status.UNCONFIRMED
+                || result.status() == EmulatorStartupCleanup.Status.INTERRUPTED) {
+            unconfirmedStops.add(idx);
+        } else if (result.status() == EmulatorStartupCleanup.Status.CLEANED) {
+            unconfirmedStops.remove(idx);
+            disconnectStoppedDevice(idx);
+        }
+        return result;
+    }
 
     protected EmulatorInstance(String consolePath) {
         this.consolePath = consolePath;
@@ -68,6 +197,24 @@ public abstract class EmulatorInstance {
         } finally { bridgeMtx.unlock(); }
     }
 
+    protected boolean restartAdbServer() {
+        bridgeMtx.lock();
+        try {
+            LOG.warn("Restarting shared ADB server; other devices may be interrupted");
+            if (!killAdb()) {
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new ADBConnectionException("Interrupted while stopping shared ADB server");
+                }
+                LOG.warn("Shared ADB server was not stopped; continuing emulator recovery");
+                return false;
+            }
+            restartAdb();
+            return true;
+        } finally {
+            bridgeMtx.unlock();
+        }
+    }
+
     private void teardown() {
         AndroidDebugBridge.disconnectBridge(5000, TimeUnit.MILLISECONDS);
         AndroidDebugBridge.terminate();
@@ -77,12 +224,24 @@ public abstract class EmulatorInstance {
         return dev.frostguard.api.platform.PlatformPaths.resolveAdbPath(consolePath);
     }
 
-    private void killAdb() {
+    private boolean killAdb() {
         try {
-            Process p = new ProcessBuilder(adbPath(), "kill-server")
-                    .directory(new File(adbPath()).getParentFile()).start();
-            if (!p.waitFor(10, TimeUnit.SECONDS)) p.destroyForcibly();
-        } catch (Exception e) { LOG.error("kill-server failed: {}", e.getMessage()); }
+            BoundedProcessRunner.ProcessResult result = BoundedProcessRunner.run(
+                    new ProcessBuilder(adbPath(), "kill-server")
+                            .directory(new File(adbPath()).getParentFile()), Duration.ofSeconds(10));
+            if (result.timedOut() || result.exitCode() != 0) {
+                LOG.error("ADB kill-server failed: timeout={}, exitCode={}", result.timedOut(), result.exitCode());
+                return false;
+            }
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            LOG.warn("ADB kill-server interrupted");
+            return false;
+        } catch (IOException | RuntimeException e) {
+            LOG.error("ADB kill-server failed: {}", e.getMessage());
+            return false;
+        }
     }
 
     public String getAdbPath()                     { return adbPath(); }
@@ -141,6 +300,77 @@ public abstract class EmulatorInstance {
         return false;
     }
 
+    private void reconnectOfflineDevice(String idx) throws InterruptedException {
+        String serial = getDeviceSerial(idx);
+        if (serial == null || !serial.matches("127\\.0\\.0\\.1:[0-9]+")) {
+            LOG.warn("Cannot safely reconnect offline ADB target {}", serial);
+            return;
+        }
+        invalidateDeviceCache(idx);
+        LOG.warn("Reconnecting offline ADB target {}", serial);
+        try {
+            BoundedProcessRunner.ProcessResult result = BoundedProcessRunner.run(
+                    new ProcessBuilder(adbPath(), "disconnect", serial)
+                            .directory(new File(adbPath()).getParentFile()), ADB_CONNECT_TIMEOUT);
+            if (result.timedOut()) {
+                LOG.warn("ADB disconnect timed out for {}", serial);
+                return;
+            }
+            adbConnect(serial);
+        } catch (IOException e) {
+            LOG.warn("ADB disconnect failed for {}: {}", serial, e.getMessage());
+        }
+    }
+
+    private EmulatorStopCycle.Probe probeAdbState(String idx) throws InterruptedException {
+        String serial = getDeviceSerial(idx);
+        String[] endpoint = serial.split(":", 2);
+        if (endpoint.length != 2 || !"127.0.0.1".equals(endpoint[0])) {
+            return EmulatorStopCycle.Probe.UNKNOWN;
+        }
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress(endpoint[0], Integer.parseInt(endpoint[1])), 500);
+        } catch (ConnectException failure) {
+            return EmulatorStopCycle.Probe.STOPPED;
+        } catch (SocketTimeoutException failure) {
+            return EmulatorStopCycle.Probe.UNKNOWN;
+        } catch (IOException | NumberFormatException failure) {
+            return EmulatorStopCycle.Probe.UNKNOWN;
+        }
+        try {
+            BoundedProcessRunner.ProcessResult connection = BoundedProcessRunner.run(
+                    new ProcessBuilder(adbPath(), "connect", serial), Duration.ofSeconds(2));
+            if (connection.timedOut() || connection.exitCode() != 0
+                    || !connection.output().toLowerCase(Locale.ROOT).contains("connected")) {
+                return EmulatorStopCycle.Probe.UNKNOWN;
+            }
+            BoundedProcessRunner.ProcessResult state = BoundedProcessRunner.run(
+                    new ProcessBuilder(adbPath(), "-s", serial, "get-state"), Duration.ofSeconds(2));
+            return !state.timedOut() && state.exitCode() == 0
+                    && "device".equals(state.output().trim())
+                    ? EmulatorStopCycle.Probe.RUNNING
+                    : EmulatorStopCycle.Probe.UNKNOWN;
+        } catch (IOException failure) {
+            return EmulatorStopCycle.Probe.UNKNOWN;
+        }
+    }
+
+    private EmulatorStopCycle.CommandOutcome adbPowerOff(String idx) throws InterruptedException {
+        String serial = getDeviceSerial(idx);
+        try {
+            BoundedProcessRunner.ProcessResult result = BoundedProcessRunner.run(
+                    new ProcessBuilder(adbPath(), "-s", serial, "shell", "reboot", "-p"),
+                    Duration.ofSeconds(10));
+            return new EmulatorStopCycle.CommandOutcome(
+                    !result.timedOut() && result.exitCode() == 0,
+                    "serial=" + serial + ", exitCode=" + result.exitCode()
+                            + ", timedOut=" + result.timedOut());
+        } catch (IOException failure) {
+            return EmulatorStopCycle.CommandOutcome.failure(
+                    "serial=" + serial + ", error=" + failure.getClass().getSimpleName());
+        }
+    }
+
     // --- caching ---
 
     protected IDevice getCachedDevice(String idx) throws InterruptedException {
@@ -175,11 +405,28 @@ public abstract class EmulatorInstance {
         T result = retryLoop(idx, action, tag, "");
         if (result != null) return result;
 
+        // An offline transport may outlive its emulator; restart the shared server only
+        // after targeted recovery and ordinary retries have failed.
+        if (Thread.currentThread().isInterrupted())
+            throw new ADBConnectionException("Interrupted before ADB server recovery for " + tag);
+        if (restartAdbServer()) {
+            result = retryLoop(idx, action, tag, "post-ADB-restart ");
+            if (result != null) return result;
+        }
+
         // Phase 2: emulator restart
         if (Thread.currentThread().isInterrupted())
             throw new ADBConnectionException("Interrupted before recovery for " + tag);
         LOG.warn("Recovering emulator for {} on dev {}", tag, idx);
-        try { closeEmulator(idx); sleep(5000); launchEmulator(idx); sleep(15000); }
+        try {
+            EmulatorStopResult stop = closeEmulator(idx);
+            if (!stop.permitsContinuation()) {
+                throw new ADBConnectionException("Recovery cannot relaunch emulator " + idx
+                        + ": shutdown " + stop.status() + "; " + stop.evidence());
+            }
+            launchEmulator(idx);
+            sleep(15000);
+        }
         catch (Exception e) { throw new ADBConnectionException("Recovery failed for " + tag, e); }
 
         // Phase 3: post-restart retries
@@ -190,13 +437,30 @@ public abstract class EmulatorInstance {
     }
 
     private <T> T retryLoop(String idx, Function<IDevice, T> action, String tag, String prefix) {
+        if (prefix.startsWith("post-")) {
+            try {
+                if (!waitForAndroidReady(idx)) return null;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new ADBConnectionException("Interrupted while awaiting Android after " + prefix + tag, e);
+            }
+        }
+        boolean verifyReadiness = "installed".equals(tag);
         for (int i = 1; i <= RETRY_CEILING; i++) {
             if (Thread.currentThread().isInterrupted())
                 throw new ADBConnectionException("Interrupted during " + prefix + tag);
             try {
                 IDevice d = findDevice(idx);
                 if (d == null) { if (i == RETRY_CEILING / 2) restartAdb(); sleep(INTER_RETRY_MS / 2); continue; }
-                if (!d.isOnline()) { sleep(2000); continue; }
+                if (!d.isOnline()) {
+                    if (i == RETRY_CEILING / 2) {
+                        reconnectOfflineDevice(idx);
+                        verifyReadiness = true;
+                    }
+                    sleep(2000);
+                    continue;
+                }
+                if (verifyReadiness && !waitForAndroidReady(idx)) return null;
                 return action.apply(d);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -208,6 +472,26 @@ public abstract class EmulatorInstance {
             }
         }
         return null;
+    }
+
+    private boolean waitForAndroidReady(String idx) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(2);
+        while (System.nanoTime() < deadline) {
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedException("Android readiness interrupted");
+            IDevice device = findDevice(idx);
+            if (device != null && device.isOnline()) {
+                try {
+                    CollectingOutputReceiver receiver = new CollectingOutputReceiver();
+                    device.executeShellCommand("getprop sys.boot_completed", receiver, 5, TimeUnit.SECONDS);
+                    if ("1".equals(receiver.getOutput().trim())) return true;
+                } catch (Exception e) {
+                    LOG.debug("Android readiness probe failed for {}: {}", idx, e.getMessage());
+                }
+            }
+            Thread.sleep(2000);
+        }
+        LOG.warn("Android readiness was not confirmed for emulator {} within two minutes", idx);
+        return false;
     }
 
     // --- ADB health check ---
@@ -240,11 +524,20 @@ public abstract class EmulatorInstance {
     // --- screen capture ---
 
     public RawImageData captureScreenshot(String idx) {
+        return captureScreenshot(idx, false);
+    }
+
+    /** A single diagnostic capture using only a device already known to the ADB bridge. */
+    public RawImageData captureConnectedScreenshot(String idx) {
+        return captureScreenshot(idx, true);
+    }
+
+    private RawImageData captureScreenshot(String idx, boolean connectedOnly) {
         String serial = getDeviceSerial(idx);
         if (serial == null) throw new ADBConnectionException("No serial for dev " + idx);
         ByteArrayOutputStream buf = new ByteArrayOutputStream(720 * 1280 * 4 + 64);
         try {
-            IDevice d = getCachedDevice(idx);
+            IDevice d = connectedOnly ? (bridge == null ? null : scan(serial)) : getCachedDevice(idx);
             if (d == null || !d.isOnline()) {
                 throw new ADBConnectionException("Device is offline");
             }
@@ -414,6 +707,15 @@ public abstract class EmulatorInstance {
     }
 
     public void forceStopApp(String idx, String pkg) {
+        try {
+            if (probeVendorState(idx) == EmulatorStopCycle.Probe.STOPPED) {
+                LOG.info("Skipping force-stop for {} on stopped emulator {}", pkg, idx);
+                return;
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new ADBConnectionException("Interrupted while checking emulator state before force-stop", interrupted);
+        }
         withRetries(idx, dev -> {
             try {
                 dev.executeShellCommand("am force-stop " + pkg, new NullOutputReceiver());

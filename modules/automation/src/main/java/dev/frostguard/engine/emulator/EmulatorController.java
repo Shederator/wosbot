@@ -40,13 +40,14 @@ public class EmulatorController {
     // host CPU/RAM/IO and causes random freezes. This lock guarantees one boot at a time, followed by
     // a configurable settle delay before the next launch is permitted.
     private final ReentrantLock emulatorLaunchLock = new ReentrantLock();
+    private final Map<String, ReentrantLock> emulatorLifecycleLocks = new ConcurrentHashMap<>();
     private final PriorityQueue<QueuedEmulatorTask> queue   = new PriorityQueue<>();
     private final Set<Thread>        slots        = new HashSet<>();
     private final Map<String,Thread> dev2thread   = new HashMap<>();
     private final Map<Thread,String> thread2dev   = new HashMap<>();
     private final Map<String,String> dev2profile  = new ConcurrentHashMap<>();
     private final Map<String,Long>   cooldowns    = new HashMap<>();
-    private EmulatorInstance backend;
+    private volatile EmulatorInstance backend;
     private int maxSlots = 3;
 
     private EmulatorController() {}
@@ -84,12 +85,15 @@ public class EmulatorController {
         if (!kind.isConfiguredPathValid(dir)) {
             throw new IllegalStateException("No valid path for " + kind.getDisplayName());
         }
-        backend = switch (kind) {
+        EmulatorInstance previousBackend = backend;
+        EmulatorInstance replacement = switch (kind) {
             case MUMU     -> new MuMuEmulatorInstance(dir);
             case MEMU     -> new MEmuEmulatorInstance(dir);
             case LDPLAYER -> new LDPlayerEmulatorInstance(dir);
             case BLUESTACKS_AIR -> new BlueStacksAirEmulatorInstance(dir);
         };
+        replacement.inheritStopGate(previousBackend);
+        backend = replacement;
         LOG.info("Backend: {}", kind.getDisplayName());
 
         // slot capacity
@@ -154,8 +158,20 @@ public class EmulatorController {
      */
     public void launchEmulator(String i) {
         requireBackend();
-        emulatorLaunchLock.lock();
+        ReentrantLock lifecycleLock = emulatorLifecycleLocks.computeIfAbsent(i, ignored -> new ReentrantLock());
+        boolean launchHeld = false;
         try {
+            lifecycleLock.lockInterruptibly();
+            if (backend.hasUnconfirmedStop(i)) {
+                EmulatorStopResult retry = backend.closeEmulator(i);
+                recordStopResult(i, retry);
+                if (!retry.permitsContinuation()) {
+                    throw new IllegalStateException(
+                            "Cannot launch emulator " + i + ": its previous shutdown is unconfirmed");
+                }
+            }
+            emulatorLaunchLock.lockInterruptibly();
+            launchHeld = true;
             LOG.info("{} acquired emulator launch lock (dev {})", label(i), i);
             backend.launchEmulator(i);
 
@@ -169,16 +185,114 @@ public class EmulatorController {
             Thread.currentThread().interrupt();
             LOG.warn("Emulator launch wait interrupted for dev {}", i);
         } finally {
-            emulatorLaunchLock.unlock();
-            LOG.info("{} released emulator launch lock (dev {})", label(i), i);
+            if (launchHeld) {
+                emulatorLaunchLock.unlock();
+                LOG.info("{} released emulator launch lock (dev {})", label(i), i);
+            }
+            if (lifecycleLock.isHeldByCurrentThread()) {
+                lifecycleLock.unlock();
+            }
         }
     }
 
-    public void    closeEmulator(String i)                { requireBackend(); backend.closeEmulator(i); backend.invalidateAllCaches(i); }
+    public EmulatorStopResult closeEmulator(String i) {
+        requireBackend();
+        ReentrantLock lifecycleLock = emulatorLifecycleLocks.computeIfAbsent(i, ignored -> new ReentrantLock());
+        try {
+            lifecycleLock.lockInterruptibly();
+            EmulatorStopResult result = backend.closeEmulator(i);
+            recordStopResult(i, result);
+            return result;
+        } catch (InterruptedException failure) {
+            Thread.currentThread().interrupt();
+            EmulatorStopResult result = new EmulatorStopResult(EmulatorStopResult.Status.INTERRUPTED,
+                    EmulatorStopResult.Method.NONE, "interrupted waiting for instance shutdown lock");
+            recordStopResult(i, result);
+            return result;
+        } catch (RuntimeException failure) {
+            LOG.error("Emulator {} shutdown failed unexpectedly", i, failure);
+            EmulatorStopResult result = new EmulatorStopResult(EmulatorStopResult.Status.UNCONFIRMED,
+                    EmulatorStopResult.Method.NONE,
+                    "shutdown exception=" + failure.getClass().getSimpleName());
+            recordStopResult(i, result);
+            return result;
+        } finally {
+            if (lifecycleLock.isHeldByCurrentThread()) {
+                lifecycleLock.unlock();
+            }
+            backend.invalidateAllCaches(i);
+        }
+    }
+
+    /**
+     * Clears stale ADB-backed emulator processes for the enabled profiles before their queues start.
+     * Each instance is isolated so one unresponsive emulator does not prevent other profiles from
+     * launching.
+     */
+    public Map<String, String> cleanupStaleEmulatorsAtStartup(Collection<String> instanceIds) {
+        requireBackend();
+        Map<String, String> outcomes = new LinkedHashMap<>();
+        if (instanceIds == null) {
+            return outcomes;
+        }
+        for (String instanceId : new LinkedHashSet<>(instanceIds)) {
+            if (instanceId == null || instanceId.isBlank()) {
+                continue;
+            }
+            ReentrantLock lifecycleLock = emulatorLifecycleLocks.computeIfAbsent(
+                    instanceId, ignored -> new ReentrantLock());
+            try {
+                lifecycleLock.lockInterruptibly();
+                EmulatorStartupCleanup.Result result = backend.cleanupStaleInstanceAtStartup(instanceId);
+                outcomes.put(instanceId, result.status() + ": " + result.evidence());
+                switch (result.status()) {
+                    case CLEANED -> recordStopResult(instanceId, new EmulatorStopResult(
+                            EmulatorStopResult.Status.CONFIRMED_STOPPED,
+                            EmulatorStopResult.Method.ADB, result.evidence()));
+                    case UNCONFIRMED, INTERRUPTED -> recordStopResult(instanceId, new EmulatorStopResult(
+                            result.status() == EmulatorStartupCleanup.Status.INTERRUPTED
+                                    ? EmulatorStopResult.Status.INTERRUPTED
+                                    : EmulatorStopResult.Status.UNCONFIRMED,
+                            EmulatorStopResult.Method.NONE, result.evidence()));
+                    case ALREADY_RUNNING, NO_LIVE_ADB_DEVICE -> { }
+                }
+            } catch (InterruptedException failure) {
+                Thread.currentThread().interrupt();
+                outcomes.put(instanceId, "INTERRUPTED: startup cleanup was interrupted");
+                recordStopResult(instanceId, new EmulatorStopResult(
+                        EmulatorStopResult.Status.INTERRUPTED, EmulatorStopResult.Method.NONE,
+                        "interrupted waiting for startup cleanup lock"));
+            } catch (RuntimeException failure) {
+                outcomes.put(instanceId, "UNCONFIRMED: startup cleanup exception="
+                        + failure.getClass().getSimpleName());
+                recordStopResult(instanceId, new EmulatorStopResult(
+                        EmulatorStopResult.Status.UNCONFIRMED,
+                        EmulatorStopResult.Method.NONE,
+                        "startup cleanup exception=" + failure.getClass().getSimpleName()));
+                LOG.warn("Startup cleanup failed for emulator {}; continuing other profiles",
+                        instanceId, failure);
+            } finally {
+                if (lifecycleLock.isHeldByCurrentThread()) {
+                    lifecycleLock.unlock();
+                }
+            }
+        }
+        return outcomes;
+    }
+
+    void recordStopResult(String instanceId, EmulatorStopResult result) {
+        backend.recordStopResult(instanceId, result);
+    }
+    public boolean hasUnconfirmedStop(String instanceId) {
+        requireBackend();
+        return backend.hasUnconfirmedStop(instanceId);
+    }
+
     public void    launchApp(String i, String pkg)        { requireBackend(); backend.launchApp(i, pkg); }
     public void    forceStopApp(String i, String pkg)     { requireBackend(); backend.forceStopApp(i, pkg); }
     public void    sendGameToBackground(String i)         { requireBackend(); backend.sendGameToBackground(i); }
     public boolean isRunning(String i)                    { requireBackend(); return backend.isRunning(i); }
+    public boolean isReadyForUse(String i)                { requireBackend(); return !backend.hasUnconfirmedStop(i) && backend.isRunning(i); }
     public boolean isPackageRunning(String i, String pkg) { requireBackend(); return backend.isPackageRunning(i, pkg); }
     public void    restartAdbServer()                     { requireBackend(); backend.restartAdb(); }
     public boolean performAdbHealthCheck(String i)        { requireBackend(); return backend.performAdbHealthCheck(i); }

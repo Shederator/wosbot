@@ -136,9 +136,25 @@ jobs:
           & .\mvnw.cmd @mavenArgs -pl packaging/desktop -am -DskipTests `
               @candidateArgs "-Dfrostguard.pull-request-build=true" `
               "-Pwindows-app-image,windows-nightly" package
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-FileHash -Algorithm SHA256 -LiteralPath `
+              "packaging/desktop/target/app-image/Frostguard Nightly/Frostguard Nightly.exe", `
+              "packaging/desktop/target/app-image/Frostguard Nightly/FrostguardNightlyWatcher.exe" |
+              Format-List Path, Hash
           & build-support/packaging/use_nightly_bootstrap_for_stable.ps1 `
               -StableImage packaging/desktop/target/app-image/Frostguard `
               -NightlyImage "packaging/desktop/target/app-image/Frostguard Nightly"
+
+      - name: Preserve Nightly launchers after a packaging failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-nightly-launcher-diagnostics
+          path: |
+            packaging/desktop/target/app-image/Frostguard Nightly/Frostguard Nightly.exe
+            packaging/desktop/target/app-image/Frostguard Nightly/FrostguardNightlyWatcher.exe
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Test the application-image verifier
         run: |
