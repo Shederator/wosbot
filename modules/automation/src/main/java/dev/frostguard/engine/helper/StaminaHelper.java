@@ -26,6 +26,8 @@ import java.time.LocalDateTime;
 public class StaminaHelper {
 
     private static final int STAMINA_DIALOG_SETTLE_MS = 1000;
+    // One regeneration step or an unusual march cost; more means other spending or a misread number.
+    private static final int HUD_NUMBER_TRUSTED_DIFFERENCE = 5;
     private static final int STAMINA_OCR_ATTEMPTS = 5;
     private static final long STAMINA_OCR_RETRY_MS = 200L;
 
@@ -45,6 +47,7 @@ public class StaminaHelper {
     interface HudStaminaUi {
         void openStaminaDialog(int settleMs) throws Exception;
         Integer readStamina(int attempts, long retryMs) throws Exception;
+        Integer readHudNumber();
         void cleanup() throws Exception;
     }
 
@@ -81,6 +84,13 @@ public class StaminaHelper {
                         CommonOCRSettings.STAMINA_FRACTION_SETTINGS,
                         RegexNumberParser::hasFractionSyntax,
                         RegexNumberParser::numerator);
+            }
+
+            @Override
+            public Integer readHudNumber() {
+                return numberReader.attemptRecognition(CommonGameAreas.HUD_STAMINA_NUMBER, 1, 0L,
+                        CommonOCRSettings.SPENT_STAMINA_SETTINGS,
+                        text -> text.trim().matches("\\d{1,4}"), text -> Integer.valueOf(text.trim()));
             }
 
             @Override
@@ -133,6 +143,26 @@ public class StaminaHelper {
                 emitDebug("Press-back cleanup error: " + ex.getMessage());
             }
         }
+    }
+
+    /**
+     * Compares the tracked stamina with the number under the profile picture, without a tap. That small
+     * number is sometimes unreadable or loses a digit, so a large difference is settled by the dialog.
+     */
+    public void syncWithHudNumber() {
+        Integer shown = hudStaminaUi.readHudNumber();
+        int tracked = persistence.getCurrentStamina(accountKey);
+        if (shown == null || shown == tracked) {
+            return;
+        }
+        if (Math.abs(shown - tracked) <= HUD_NUMBER_TRUSTED_DIFFERENCE) {
+            emitInfo("Stamina under the profile picture: " + tracked + " -> " + shown);
+            persistence.setStamina(accountKey, shown);
+            return;
+        }
+        emitInfo("Stamina under the profile picture reads " + shown + " but " + tracked
+                + " was expected; checking the stamina dialog");
+        updateStaminaFromHud();
     }
 
     /**

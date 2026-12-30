@@ -8,6 +8,8 @@ import java.util.Objects;
 import javax.imageio.ImageIO;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.nav.CommonGameAreas;
@@ -27,6 +29,18 @@ class StaminaOcrFrameTest {
 
         assertEquals("130/200", text);
         assertEquals(130, RegexNumberParser.numerator(text));
+    }
+
+    /** The frames are cut out of the screen at (0,90). */
+    @ParameterizedTest
+    @ValueSource(ints = {26, 58, 59, 104, 156, 183, 2100})
+    void numberUnderTheProfilePictureIsRead(int stamina) throws Exception {
+        BufferedImage screen = new BufferedImage(720, 1280, BufferedImage.TYPE_INT_RGB);
+        screen.getGraphics().drawImage(image("/stamina/hud-" + stamina + ".png"), 0, 90, null);
+
+        assertEquals(Integer.toString(stamina), OcrEngine.recognizeText(rgbaFrame(screen),
+                CommonGameAreas.HUD_STAMINA_NUMBER.topLeft(), CommonGameAreas.HUD_STAMINA_NUMBER.bottomRight(),
+                CommonOCRSettings.SPENT_STAMINA_SETTINGS).trim());
     }
 
     private BufferedImage image(String resource) throws Exception {

@@ -90,8 +90,45 @@ class StaminaHelperHudReadTest {
         assertEquals(1, ui.cleanupCount);
     }
 
+    @Test
+    void smallDifferenceOnTheHudIsTakenWithoutATap() {
+        RecordingHudUi ui = new RecordingHudUi(null);
+        ui.hudNumber = 56;
+
+        assertEquals(56, syncedFrom(58, 9311L, ui));
+        assertTrue(ui.events.isEmpty());
+    }
+
+    @Test
+    void unreadableHudNumberKeepsTheTrackedValue() {
+        RecordingHudUi ui = new RecordingHudUi(null);
+
+        assertEquals(58, syncedFrom(58, 9312L, ui));
+        assertTrue(ui.events.isEmpty());
+    }
+
+    @Test
+    void largeDifferenceOnTheHudIsSettledByTheDialog() {
+        RecordingHudUi misread = new RecordingHudUi(117);
+        misread.hudNumber = 7;
+        RecordingHudUi spentByHand = new RecordingHudUi(20);
+        spentByHand.hudNumber = 20;
+
+        assertEquals(117, syncedFrom(116, 9313L, misread));
+        assertEquals(20, syncedFrom(180, 9314L, spentByHand));
+        assertEquals(List.of("open-hud", "read", "cleanup"), misread.events);
+    }
+
+    private static int syncedFrom(int tracked, long account, RecordingHudUi ui) {
+        StaminaService service = StaminaService.getServices();
+        service.setStamina(account, tracked);
+        new StaminaHelper(service, account, ui).syncWithHudNumber();
+        return service.getCurrentStamina(account);
+    }
+
     private static final class RecordingHudUi implements StaminaHelper.HudStaminaUi {
         private final Integer reading;
+        private Integer hudNumber;
         private boolean failRead;
         private final List<String> events = new ArrayList<>();
         private int dialogOpenCount;
@@ -108,6 +145,11 @@ class StaminaHelperHudReadTest {
         public void openStaminaDialog(int settleMs) {
             events.add("open-hud");
             dialogOpenCount++;
+        }
+
+        @Override
+        public Integer readHudNumber() {
+            return hudNumber;
         }
 
         @Override
