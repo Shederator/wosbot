@@ -249,7 +249,6 @@ public final class CommonGameAreas {
     //
     // Reachable both from a red deploy cost and straight from the profile stamina bar.
 
-    public static final AreaData STAMINA_DIALOG_CURRENT     = region(340, 248, 470, 292);
     public static final AreaData STAMINA_DIALOG_ITEM_COUNT  = region(116, 535, 154, 570);
     public static final AreaData STAMINA_DIALOG_USE_BUTTON  = region(490, 480, 670, 565);
     public static final PointData STAMINA_DIALOG_CLOSE      = point(665, 135);

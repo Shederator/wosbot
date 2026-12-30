@@ -78,7 +78,7 @@ public class StaminaHelper {
                         CommonGameAreas.STAMINA_OCR_AREA.topLeft(),
                         CommonGameAreas.STAMINA_OCR_AREA.bottomRight(),
                         attempts, retryMs,
-                        CommonOCRSettings.STAMINA_FRACTION_SETTINGS,
+                        CommonOCRSettings.STAMINA_DIALOG_SETTINGS,
                         RegexNumberParser::hasFractionSyntax,
                         RegexNumberParser::numerator);
             }
@@ -204,8 +204,8 @@ public class StaminaHelper {
         StaminaTopUpResult result = itemTopUpFlow.topUp(new StaminaItemTopUpFlow.Dialog() {
             @Override
             public Integer readCurrentStamina() {
-                return readDialogNumber(CommonGameAreas.STAMINA_DIALOG_CURRENT,
-                        CommonOCRSettings.STAMINA_FRACTION_SETTINGS, "current stamina");
+                return readDialogNumber(CommonGameAreas.STAMINA_OCR_AREA,
+                        CommonOCRSettings.STAMINA_DIALOG_SETTINGS, "current stamina");
             }
 
             @Override

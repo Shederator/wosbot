@@ -8,6 +8,8 @@ import java.util.Objects;
 import javax.imageio.ImageIO;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.nav.CommonGameAreas;
@@ -23,10 +25,22 @@ class StaminaOcrFrameTest {
                 rgbaFrame(image("/stamina/obtain-more-130-of-200.png")),
                 CommonGameAreas.STAMINA_OCR_AREA.topLeft(),
                 CommonGameAreas.STAMINA_OCR_AREA.bottomRight(),
-                CommonOCRSettings.STAMINA_FRACTION_SETTINGS).trim();
+                CommonOCRSettings.STAMINA_DIALOG_SETTINGS).trim();
 
         assertEquals("130/200", text);
         assertEquals(130, RegexNumberParser.numerator(text));
+    }
+
+    /** The frames are cut out of the screen at (300,240). */
+    @ParameterizedTest
+    @ValueSource(ints = {19, 510, 2100})
+    void obtainMoreDialogKeepsEveryDigit(int stamina) throws Exception {
+        BufferedImage screen = new BufferedImage(720, 1280, BufferedImage.TYPE_INT_RGB);
+        screen.getGraphics().drawImage(image("/stamina/dialog-" + stamina + ".png"), 300, 240, null);
+
+        assertEquals(stamina + "/200", OcrEngine.recognizeText(rgbaFrame(screen),
+                CommonGameAreas.STAMINA_OCR_AREA.topLeft(), CommonGameAreas.STAMINA_OCR_AREA.bottomRight(),
+                CommonOCRSettings.STAMINA_DIALOG_SETTINGS).trim());
     }
 
     private BufferedImage image(String resource) throws Exception {

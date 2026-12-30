@@ -45,6 +45,10 @@ public final class CommonOCRSettings {
     public static final OcrSettingsData STAMINA_FRACTION_SETTINGS =
             buildConfig("0123456789/", true, 255, 255, 255, TextLayout.SINGLE_LINE);
 
+    // Stamina bar of the Obtain-more dialog. Keeping only its white pixels turned a live 510 into 910.
+    public static final OcrSettingsData STAMINA_DIALOG_SETTINGS =
+            buildConfig("0123456789/", false, 0, 0, 0, TextLayout.SINGLE_LINE);
+
     // spent stamina: digits only, near-white foreground
     public static final OcrSettingsData SPENT_STAMINA_SETTINGS =
             buildSpentStaminaConfig();
