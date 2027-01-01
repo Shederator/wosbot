@@ -157,7 +157,7 @@ class ChiefProfileCardFrameTest {
         @Override protected void initBridge() { }
         @Override protected String getDeviceSerial(String idx) { throw new AssertionError("No real device"); }
         @Override public void launchEmulator(String idx) { throw new AssertionError("No launch"); }
-        @Override public void closeEmulator(String idx) { throw new AssertionError("No shutdown"); }
+        @Override protected dev.frostguard.engine.emulator.EmulatorStopCycle.CommandOutcome requestVendorStop(String idx) { throw new AssertionError("No shutdown"); }
         @Override public boolean isRunning(String idx) { throw new AssertionError("No lifecycle probe"); }
         @Override public RawImageData captureScreenshot(String idx) { return frame; }
         @Override public void pressBackButton(String idx) { }
