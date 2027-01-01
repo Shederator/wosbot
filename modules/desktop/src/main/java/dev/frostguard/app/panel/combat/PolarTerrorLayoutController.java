@@ -39,6 +39,9 @@ public class PolarTerrorLayoutController extends AbstractProfileController {
     private CheckBox checkBoxPolarHighestLevel;
 
     @FXML
+    private CheckBox checkBoxPolarOneTroop;
+
+    @FXML
     private CheckBox checkBoxPolarUseStaminaItems;
 
     @FXML
@@ -140,6 +143,7 @@ public class PolarTerrorLayoutController extends AbstractProfileController {
         checkBoxMappings.put(checkBoxEnablePolarTerror, ConfigurationKeyEnum.POLAR_TERROR_ENABLED_BOOL);
         checkBoxMappings.put(checkBoxEnableBerserkCryptid, ConfigurationKeyEnum.RALLY_ENABLED_BOOL);
         checkBoxMappings.put(checkBoxPolarHighestLevel, ConfigurationKeyEnum.POLAR_TERROR_HIGHEST_LEVEL_BOOL);
+        checkBoxMappings.put(checkBoxPolarOneTroop, ConfigurationKeyEnum.POLAR_TERROR_ONE_TROOP_BOOL);
         checkBoxMappings.put(checkBoxPolarUseStaminaItems, ConfigurationKeyEnum.POLAR_TERROR_USE_STAMINA_ITEMS_BOOL);
 
         // Polar Terror combos

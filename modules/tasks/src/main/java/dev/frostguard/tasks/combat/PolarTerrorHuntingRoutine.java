@@ -8,12 +8,17 @@ import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
+import dev.frostguard.api.domain.MarchSlotAvailability;
 import dev.frostguard.api.domain.MarchSlotState;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.data.entity.DailyTask;
 import dev.frostguard.data.repository.DailyTaskRepository;
+import dev.frostguard.engine.helper.DeploymentHelper;
 import dev.frostguard.engine.helper.MarchSlotAvailabilityEstimator;
+import dev.frostguard.engine.helper.SearchTabSelection;
 import dev.frostguard.engine.helper.StaminaTopUpResult;
+import dev.frostguard.engine.helper.TemplateSearchHelper.ScreenMatch;
+import dev.frostguard.engine.helper.TemplateSearchHelper.ScreenTarget;
 import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.engine.nav.SearchConfigConstants;
@@ -27,11 +32,18 @@ import dev.frostguard.vision.convert.GameTimeUtils;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 public class PolarTerrorHuntingRoutine extends DelayedTask {
 
@@ -50,7 +62,6 @@ private static final PointData LEVEL_PLUS_BUTTON = new PointData(486, 1054);
 private static final int MAX_POLAR_RALLY_STAMINA_COST = 25;
 // The in-game default; the real value is read off the Hold-a-rally dialog per rally.
 private static final int DEFAULT_RALLY_SET_TIME_SECONDS = 180;
-private static final int RALLY_RETURN_SAFETY_SECONDS = 5;
 
 // Every slot is busy with a countdown that says nothing about the return (rally, attack): look again
 // shortly. If no slot announces a return at all (encamped, reinforcing, locked), back off much further.
@@ -71,8 +82,39 @@ private static final int TARGET_TAKEN_MAX_RETRIES = 3;
 private static final int TARGET_TAKEN_RETRY_MINUTES = 1;
 private static final int RALLY_FAILURE_RETRY_MINUTES = 5;
 private static final int STAMINA_TOP_UP_RETRY_MINUTES = 5;
-// Holds the march slot when the travel time could not be read.
-private static final int UNKNOWN_TRAVEL_HOLD_MINUTES = 10;
+
+// Longest waits for a screen to appear. Reaching one ends the attempt without further input.
+private static final long SCREEN_TIMEOUT_MS = 5_000;
+private static final long TARGET_TIMEOUT_MS = 6_000;
+private static final long EMPTY_SEARCH_CHECK_TIMEOUT_MS = 1_000;
+private static final long DEPLOY_RESULT_TIMEOUT_MS = 8_000;
+// The tab strip keeps its last position, so the Polar tab may need a swipe before it can appear.
+private static final long SEARCH_TAB_TIMEOUT_MS = 2_000;
+
+// Fixed pauses remain only where nothing on screen says that the change is finished.
+private static final long LEVEL_CHANGE_SETTLE_MS = 500;
+// The flag strip is inspected on one frame, on which an undrawn flag looks like an empty slot.
+private static final long FLAG_STRIP_SETTLE_MS = 300;
+// Travel time and cost are redrawn after a lineup change; the previous values look just as valid.
+private static final long LINEUP_CHANGE_SETTLE_MS = 300;
+// The new march needs a moment to occupy its row before the queue is read for the next rally.
+private static final long MARCH_QUEUE_UPDATE_MS = 1_500;
+private static final int REWARD_DETAILS_CHECKS = 8;
+private static final long REWARD_DETAILS_CHECK_PAUSE_MS = 500;
+
+private static final String SPECIAL_REWARDS_COUNT_PATTERN = ".*special\\s*rewards\\s*\\(?\\s*(\\d+)\\s*left.*";
+
+private static final ScreenTarget POLAR_TAB_ICON = ScreenTarget.of(TemplatesEnum.POLAR_TERROR_SEARCH_ICON);
+private static final ScreenTarget POLAR_TAB_SELECTED = POLAR_TAB_ICON.provided(SearchTabSelection::isSelected);
+private static final ScreenTarget BEAST_TAB_ICON = ScreenTarget.of(TemplatesEnum.BEAST_SEARCH_ICON);
+private static final ScreenTarget REWARD_DETAILS_ICON =
+        ScreenTarget.of(TemplatesEnum.POLAR_TERROR_TAB_MAGNIFYING_GLASS_ICON);
+private static final ScreenTarget RALLY_BUTTON = ScreenTarget.of(TemplatesEnum.RALLY_BUTTON);
+private static final ScreenTarget HOLD_RALLY_BUTTON = ScreenTarget.of(TemplatesEnum.RALLY_HOLD_BUTTON);
+private static final ScreenTarget DEPLOY_BUTTON = ScreenTarget.of(TemplatesEnum.DEPLOY_BUTTON);
+private static final ScreenTarget WORLD_ANCHOR = ScreenTarget.of(TemplatesEnum.GAME_HOME_WORLD);
+private static final ScreenTarget STAMINA_USE_BUTTON = ScreenTarget.within(
+        TemplatesEnum.STAMINA_ITEM_USE_BUTTON, CommonGameAreas.STAMINA_DIALOG_USE_BUTTON, 85);
 
 // Loaded from STAMINA_RESERVE_INT in hydrateConfiguration(): the reserve kept back
 // for Intel/Rally (minStaminaLevel) and the level to regen back up to (refreshStaminaLevel).
@@ -84,7 +126,10 @@ private final DailyTaskRepository iDailyTaskRepository = DailyTaskRepository.get
 
 private final TaskManagementService taskManagementService = TaskManagementService.shared();
 
-private static final Map<Long, List<LocalDateTime>> activeDeployments = new ConcurrentHashMap<>();
+private static final Map<Long, List<PolarRally>> activeRallies = new ConcurrentHashMap<>();
+// The player can win special rewards by hand too, so a remembered count is trusted only for a while.
+private static final Duration REWARD_COUNT_TRUSTED_FOR = Duration.ofMinutes(30);
+private static final Map<Long, RememberedRewards> rememberedRewards = new ConcurrentHashMap<>();
 
 private int polarTerrorLevel;
 
@@ -99,6 +144,11 @@ private boolean limitedHunting;
 
 private int maxMarches;
 
+private boolean oneTroop;
+
+// The game keeps the selected level while the task hunts, so one confirmed reading serves the visit.
+private boolean levelConfirmed;
+
 private boolean useStaminaItems;
 
 private int staminaItemReserve;
@@ -111,8 +161,11 @@ private boolean rewardDetailsLayoutResolved;
 
 private String specialRewardsFailureSnapshot;
 
-// This exists only for one task visit. The game remains the source of truth at the next visit.
+// This exists only for one task visit; rememberedRewards carries the count to the next ones for a while.
 private PolarSpecialRewardsBudget specialRewardsBudget = new PolarSpecialRewardsBudget();
+private boolean rewardCountIsRemembered;
+
+private record RememberedRewards(int remaining, LocalDateTime validUntil) { }
 
 public PolarTerrorHuntingRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
         super(profile, tpTask);
@@ -126,6 +179,8 @@ public PolarTerrorHuntingRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTa
         RALLY_BUTTON_MISSING,
         HOLD_RALLY_MISSING,
         FLAG_NOT_AVAILABLE,
+        FLAG_HEROES_OUT,
+        ONE_TROOP_NOT_CONFIRMED,
         DEPLOY_NOT_FOUND,
         DEPLOY_NOT_CONFIRMED,
         TARGET_ALREADY_TAKEN,
@@ -167,40 +222,61 @@ private record RallyLaunchResult(RallyLaunchOutcome outcome, String detail) {
         }
 
         logInfo(routineLogPolarTerrorHuntingLine(String.format(
-                "Configuration: level=%s mode=%s marches=%d staminaReserve=%d useStaminaItems=%s itemReserve=%d",
+                "Configuration: level=%s mode=%s marches=%d oneTroop=%s staminaReserve=%d useStaminaItems=%s itemReserve=%d",
                 huntHighestLevel ? "highest available" : Integer.toString(polarTerrorLevel),
                 limitedHunting
                         ? PolarTerrorMode.SPECIAL_REWARDS.getDisplayName()
                         : PolarTerrorMode.UNLIMITED.getDisplayName(),
                 maxMarches,
+                oneTroop,
                 minStaminaLevel,
                 useStaminaItems,
                 staminaItemReserve)));
 
-        int deployedCount = resolveActiveDeploymentsCount(profile.getId());
+        List<PolarRally> rallies = ralliesPossiblyOut();
+        boolean queueRead = false;
+        long idleSlots = 0;
+        List<MarchSlotState> marchQueue = List.of();
+        Set<String> flagsOut = new HashSet<>();
 
-        while (deployedCount < maxMarches) {
+        while (rallies.size() < maxMarches || !queueRead) {
 
-            if (!staminaCouldSupportRally())
+            if (rallies.size() < maxMarches && !staminaCouldSupportRally())
                 return;
 
-            List<MarchSlotState> marchQueue = marchHelper.readMarchQueue();
-            if (marchQueue.stream().noneMatch(MarchSlotState::isIdle)) {
-                LocalDateTime retryAt = resolveNoSlotRetry(marchQueue);
-                logInfo(routineLogPolarTerrorHuntingLine(String.format(
-                        "Zero marches available after %d rallies. Planning next run at %s.",
-                        deployedCount,
-                        GameTimeUtils.formatCountdown(retryAt))));
-                reschedule(retryAt);
-                return;
+            // One reading serves the visit. Should another march take a counted slot, Rally answers
+            // with the queue-full popup.
+            if (idleSlots == 0) {
+                marchQueue = marchHelper.readMarchQueue();
+                queueRead = true;
+                rallies = PolarRally.stillOut(rallies, marchQueue, LocalDateTime.now());
+                activeRallies.put(profile.getId(), rallies);
+                idleSlots = marchQueue.stream().filter(MarchSlotState::isIdle).count();
+                logMarches(rallies, marchQueue);
+                if (rallies.size() >= maxMarches) {
+                    break;
+                }
+                if (idleSlots == 0) {
+                    LocalDateTime retryAt = resolveNoSlotRetry(marchQueue);
+                    logInfo(routineLogPolarTerrorHuntingLine(String.format(
+                            "Zero marches available, %d rallies out. Planning next run at %s.",
+                            rallies.size(),
+                            GameTimeUtils.formatCountdown(retryAt))));
+                    reschedule(retryAt);
+                    return;
+                }
             }
 
             if (!ensureStaminaForRally())
                 return;
 
-            String flagConfigKey = "POLAR_TERROR_MARCH_" + (deployedCount + 1) + "_FLAG_STRING";
-            ConfigurationKeyEnum enumKey = ConfigurationKeyEnum.valueOf(flagConfigKey);
-            String flagString = profile.getConfig(enumKey, String.class);
+            // A later rally can come home first, and its heroes are the ones that are free again.
+            OptionalInt freeMarch = lowestFreeMarchNumber(rallies, flagsOut);
+            if (freeMarch.isEmpty()) {
+                break;
+            }
+            int marchNumber = freeMarch.getAsInt();
+            String flagString = flagOfMarch(marchNumber);
 
             boolean useFlag = false;
             int currentFlagNumber = 0;
@@ -210,15 +286,15 @@ private record RallyLaunchResult(RallyLaunchOutcome outcome, String detail) {
                     currentFlagNumber = Integer.parseInt(flagString.trim());
                     useFlag = true;
                 } catch (NumberFormatException e) {
-                    logWarning(routineLogPolarTerrorHuntingLine("Invalid flag number in config: " + flagString + " for march " + (deployedCount + 1)));
+                    logWarning(routineLogPolarTerrorHuntingLine("Invalid flag number in config: " + flagString + " for march " + marchNumber));
                 }
             }
 
-            logInfo(routineLogPolarTerrorHuntingLine("Launching rally " + (deployedCount + 1) + " of " + maxMarches +
+            logInfo(routineLogPolarTerrorHuntingLine("Launching rally " + marchNumber + " of " + maxMarches +
                     (useFlag ? " with flag #" + currentFlagNumber : " (Equalize fallback)")));
 
             RallyLaunchResult result = launchSingleRallyFlow(
-                    polarTerrorLevel, useFlag, currentFlagNumber, limitedHunting);
+                    polarTerrorLevel, marchNumber, useFlag, currentFlagNumber, limitedHunting);
 
             // Cancelling costs no stamina and the search hands out a different creature, so the
             // cheapest answer to a contested target is to look again right away.
@@ -227,8 +303,8 @@ private record RallyLaunchResult(RallyLaunchOutcome outcome, String detail) {
                 logInfo(routineLogPolarTerrorHuntingLine(String.format(
                         "Target was taken by another player; searching for a different polar terror (retry %d/%d)",
                         attempt, TARGET_TAKEN_MAX_RETRIES)));
-                sleepTask(1000);
-                result = launchSingleRallyFlow(polarTerrorLevel, useFlag, currentFlagNumber, false);
+                result = launchSingleRallyFlow(
+                        polarTerrorLevel, marchNumber, useFlag, currentFlagNumber, false);
             }
 
             if (result.outcome() == RallyLaunchOutcome.NO_SPECIAL_REWARDS) {
@@ -252,6 +328,22 @@ private record RallyLaunchResult(RallyLaunchOutcome outcome, String detail) {
                 return;
             }
 
+            if (result.outcome() == RallyLaunchOutcome.FLAG_HEROES_OUT) {
+                // Equalize may have sent these heroes with another rally; the other slots need not wait for them.
+                flagsOut.add(flagString);
+                if (lowestFreeMarchNumber(rallies, flagsOut).isPresent()) {
+                    logInfo(routineLogPolarTerrorHuntingLine(result.detail() + ". Trying the next slot."));
+                    // The formation screen is still open, and the stamina check needs the map.
+                    navigationHelper.ensureCorrectScreenLocation(getRequiredStartLocation());
+                    continue;
+                }
+                LocalDateTime retryAt = nextLookAtRallies().orElse(retryForUntrackedMarch(marchQueue));
+                logInfo(routineLogPolarTerrorHuntingLine(result.detail()
+                        + ". Planning next run at " + GameTimeUtils.formatCountdown(retryAt) + "."));
+                reschedule(retryAt);
+                return;
+            }
+
             if (result.outcome() == RallyLaunchOutcome.BEAR_TRAP_PROTECTED) {
                 return;
             }
@@ -271,7 +363,7 @@ private record RallyLaunchResult(RallyLaunchOutcome outcome, String detail) {
                                 emuManager, EMULATOR_NUMBER, "polarterror", failureSnapshotType(result.outcome()));
                 logWarning(routineLogPolarTerrorHuntingLine(String.format(
                         "Rally attempt %d/%d result=%s detail=%s. Planning next run at %s; %s.",
-                        deployedCount + 1,
+                        marchNumber,
                         maxMarches,
                         result.outcome(),
                         result.detail(),
@@ -281,11 +373,24 @@ private record RallyLaunchResult(RallyLaunchOutcome outcome, String detail) {
                 return;
             }
 
-            deployedCount++;
+            rallies = ralliesPossiblyOut();
+            idleSlots--;
             if (limitedHunting) {
                 int remainingRewards = specialRewardsBudget.consumeConfirmedRally();
                 logInfo(routineLogPolarTerrorHuntingLine(
                         "Special rewards visit budget: " + remainingRewards + " left after confirmed rally"));
+                rememberedRewards.computeIfPresent(profile.getId(), (id, rewards) -> remainingRewards == 0
+                        ? null : new RememberedRewards(remainingRewards, rewards.validUntil()));
+                if (remainingRewards == 0 && rewardCountIsRemembered) {
+                    // A lost rally keeps its special reward, so the game's own counter ends the day.
+                    LocalDateTime recheckAt = ralliesPossiblyOut().stream().map(PolarRally::latestRelease)
+                            .max(Comparator.naturalOrder()).orElseThrow();
+                    logInfo(routineLogPolarTerrorHuntingLine(
+                            "Remembered special rewards are used up. Checking the counter in the game at "
+                                    + GameTimeUtils.formatCountdown(recheckAt) + "."));
+                    reschedule(recheckAt);
+                    return;
+                }
                 if (remainingRewards == 0) {
                     logInfo(routineLogPolarTerrorHuntingLine(
                             "Special rewards visit budget is exhausted after a confirmed rally. Planning next run after daily reset."));
@@ -293,15 +398,14 @@ private record RallyLaunchResult(RallyLaunchOutcome outcome, String detail) {
                     return;
                 }
             }
-            logInfo(routineLogPolarTerrorHuntingLine("Rally #" + deployedCount + " deployed finished cleanly. Current stamina: "
+            logInfo(routineLogPolarTerrorHuntingLine("Rally #" + marchNumber + " deployed finished cleanly. Current stamina: "
                     + staminaHelper.getCurrentStamina()));
-            sleepTask(1500);
+            if (rallies.size() < maxMarches && idleSlots == 0) {
+                sleepTask(MARCH_QUEUE_UPDATE_MS);
+            }
         }
 
-        LocalDateTime nextRun = resolveEarliestReturn(profile.getId());
-        if (nextRun == null || nextRun.isBefore(LocalDateTime.now())) {
-            nextRun = LocalDateTime.now().plusMinutes(15);
-        }
+        LocalDateTime nextRun = nextLookAtRallies().orElse(LocalDateTime.now().plusMinutes(15));
 
         // Waking when the march returns but the next rally is still unaffordable burns a profile
         // switch for nothing. Items can close that gap on the spot, regeneration cannot.
@@ -321,7 +425,8 @@ private record RallyLaunchResult(RallyLaunchOutcome outcome, String detail) {
 
         reschedule(nextRun);
         logInfo(routineLogPolarTerrorHuntingLine(String.format(
-                "Successfully deployed all %d configured rallies. Planning next run at %s.",
+                "%d of %d configured rallies are out. Planning next run at %s.",
+                rallies.size(),
                 maxMarches,
                 GameTimeUtils.formatCountdown(nextRun))));
     }
@@ -345,36 +450,44 @@ private String routineLogPolarTerrorHuntingLine(String note) {
         return "PolarTerrorHuntingRoutine | " + note;
     }
 
-private static int resolveActiveDeploymentsCount(long profileId) {
-        List<LocalDateTime> deployments = activeDeployments.get(profileId);
-        if (deployments == null)
-            return 0;
-
-        deployments.removeIf(time -> LocalDateTime.now().isAfter(time));
-        return deployments.size();
+private List<PolarRally> ralliesPossiblyOut() {
+        LocalDateTime now = LocalDateTime.now();
+        return activeRallies.getOrDefault(profile.getId(), List.of()).stream()
+                .filter(rally -> rally.latestRelease().isAfter(now))
+                .toList();
     }
 
-// Earliest future return among this profile's active rallies; that is the soonest a march slot frees
-// up and the routine can redeploy. Null when nothing is deployed.
-private static LocalDateTime resolveEarliestReturn(long profileId) {
-        List<LocalDateTime> deployments = activeDeployments.get(profileId);
-        if (deployments == null)
-            return null;
-
-        deployments.removeIf(time -> LocalDateTime.now().isAfter(time));
-        return deployments.stream().min(LocalDateTime::compareTo).orElse(null);
+private Optional<LocalDateTime> nextLookAtRallies() {
+        return ralliesPossiblyOut().stream().map(PolarRally::nextLook).min(Comparator.naturalOrder());
     }
 
-private static void registerDeploymentFlow(long profileId, LocalDateTime returnTime) {
-        activeDeployments.computeIfAbsent(profileId, k -> new CopyOnWriteArrayList<>())
-                .add(returnTime);
+private OptionalInt lowestFreeMarchNumber(List<PolarRally> rallies, Set<String> flagsOut) {
+        return IntStream.rangeClosed(1, maxMarches)
+                .filter(number -> rallies.stream().noneMatch(rally -> rally.marchNumber() == number))
+                .filter(number -> !flagsOut.contains(flagOfMarch(number)))
+                .findFirst();
     }
 
-private RallyLaunchResult launchSingleRallyFlow(int polarLevel, boolean useFlag, int flagNumber,
+private String flagOfMarch(int marchNumber) {
+        return profile.getConfig(
+                ConfigurationKeyEnum.valueOf("POLAR_TERROR_MARCH_" + marchNumber + "_FLAG_STRING"), String.class);
+    }
+
+private void logMarches(List<PolarRally> rallies, List<MarchSlotState> marchQueue) {
+        Map<MarchSlotAvailability, Long> rows = marchQueue.stream()
+                .collect(Collectors.groupingBy(MarchSlotState::availability, Collectors.counting()));
+        long gathering = marchQueue.stream().filter(MarchSlotState::isGather).count();
+        long occupied = rows.getOrDefault(MarchSlotAvailability.OCCUPIED, 0L);
+        logInfo(routineLogPolarTerrorHuntingLine(String.format(
+                "Marches: polar=%d gathering=%d other=%d free=%d unreadable=%d",
+                rallies.size(), gathering, Math.max(0, occupied - gathering - rallies.size()),
+                rows.getOrDefault(MarchSlotAvailability.IDLE, 0L),
+                rows.getOrDefault(MarchSlotAvailability.UNKNOWN, 0L))));
+    }
+
+private RallyLaunchResult launchSingleRallyFlow(int polarLevel, int marchNumber, boolean useFlag, int flagNumber,
                                                 boolean checkSpecialRewards) {
         specialRewardsFailureSnapshot = null;
-        navigationHelper.ensureCorrectScreenLocation(getRequiredStartLocation());
-
         logInfo(routineLogPolarTerrorHuntingLine(String.format("Opening Polar Terror search: level=%s",
                 huntHighestLevel ? "highest available" : Integer.toString(polarLevel))));
         if (!openUpPolarsMenu(polarLevel)) {
@@ -382,27 +495,33 @@ private RallyLaunchResult launchSingleRallyFlow(int polarLevel, boolean useFlag,
             return fail(RallyLaunchOutcome.SEARCH_FAILED, "Polar tab/search result was not verified");
         }
 
-        if (checkSpecialRewards) {
-            if (specialRewardsBudget.requiresInitialRead()) {
-                Integer rewardsRemaining = inspectSpecialRewards();
-                if (rewardsRemaining == null) {
-                    return fail(RallyLaunchOutcome.SEARCH_FAILED,
-                            "Special rewards could not be checked from the Polar Terror result");
-                }
-                specialRewardsBudget.recordInitialRead(rewardsRemaining);
-                logInfo(routineLogPolarTerrorHuntingLine(
-                        "Special rewards visit budget initialized: " + rewardsRemaining + " left"));
-                if (specialRewardsBudget.isExhausted()) {
-                    return fail(RallyLaunchOutcome.NO_SPECIAL_REWARDS,
-                            "The reward details show zero special rewards left");
-                }
+        if (checkSpecialRewards && specialRewardsBudget.requiresInitialRead()) {
+            Integer rewardsRemaining = inspectSpecialRewards();
+            if (rewardsRemaining == null) {
+                return fail(RallyLaunchOutcome.SEARCH_FAILED,
+                        "Special rewards could not be checked from the Polar Terror result");
+            }
+            specialRewardsBudget.recordInitialRead(rewardsRemaining);
+            LocalDateTime trustedUntil = LocalDateTime.now().plus(REWARD_COUNT_TRUSTED_FOR);
+            LocalDateTime reset = GameTimeUtils.dailyResetTime();
+            rememberedRewards.put(profile.getId(), new RememberedRewards(rewardsRemaining,
+                    trustedUntil.isBefore(reset) ? trustedUntil : reset));
+            logInfo(routineLogPolarTerrorHuntingLine(
+                    "Special rewards visit budget initialized: " + rewardsRemaining + " left"));
+            if (specialRewardsBudget.isExhausted()) {
+                return fail(RallyLaunchOutcome.NO_SPECIAL_REWARDS,
+                        "The reward details show zero special rewards left");
+            }
+            // Closing the details also closes the target, so no earlier Rally button is left behind.
+            if (!templateSearchHelper.awaitSettled(SCREEN_TIMEOUT_MS, POLAR_TAB_SELECTED).isSettled()) {
+                return fail(RallyLaunchOutcome.SEARCH_FAILED,
+                        "The Polar Terror panel did not return after closing the reward details");
             }
             logInfo(routineLogPolarTerrorHuntingLine(
                     "Special rewards remain; searching from the retained Polar Terror panel."));
             tapInside(
                     CommonGameAreas.POLAR_SEARCH_BUTTON.topLeft(),
                     CommonGameAreas.POLAR_SEARCH_BUTTON.bottomRight());
-            sleepTask(1500);
         }
 
         logInfo(routineLogPolarTerrorHuntingLine("Opening rally dialog"));
@@ -414,6 +533,7 @@ private RallyLaunchResult launchSingleRallyFlow(int polarLevel, boolean useFlag,
 
         if (useFlag) {
             logInfo(routineLogPolarTerrorHuntingLine("Formation setup: selecting flag #" + flagNumber));
+            sleepTask(FLAG_STRIP_SETTLE_MS);
             if (!marchHelper.selectFlag(flagNumber)) {
                 String detail = "Configured flag #" + flagNumber + " is unavailable or could not be verified";
                 logWarning(routineLogPolarTerrorHuntingLine("Formation setup: " + detail));
@@ -423,12 +543,30 @@ private RallyLaunchResult launchSingleRallyFlow(int polarLevel, boolean useFlag,
         } else {
             logInfo(routineLogPolarTerrorHuntingLine("Formation setup: no flag configured, using Equalize"));
             deploymentHelper.tapEqualize();
-            sleepTask(500);
+        }
+        sleepTask(LINEUP_CHANGE_SETTLE_MS);
+        if (useFlag && marchHelper.areFormationHeroesOut(flagNumber)) {
+            return fail(RallyLaunchOutcome.FLAG_HEROES_OUT,
+                    "Heroes of flag #" + flagNumber + " are still marching, so nothing was sent");
         }
 
-        if (deploymentHelper.hasNoDeployableTroops()) {
+        ScreenMatch lineup = templateSearchHelper.awaitSettled(
+                SCREEN_TIMEOUT_MS, DeploymentHelper.NO_TROOPS_NOTICE, DEPLOY_BUTTON);
+        if (lineup.shows(TemplatesEnum.RALLY_TROOP_TRAINING_BUTTON)) {
             return fail(RallyLaunchOutcome.NO_TROOPS_AVAILABLE,
                     "The formation screen offers Troop Training, so there are no troops to send");
+        }
+
+        if (!lineup.isSettled()) {
+            return deployNotFound();
+        }
+
+        if (oneTroop) {
+            if (!deploymentHelper.keepOneTroop()) {
+                return fail(RallyLaunchOutcome.ONE_TROOP_NOT_CONFIRMED,
+                        "The lineup could not be reduced to one troop, so nothing was sent");
+            }
+            sleepTask(LINEUP_CHANGE_SETTLE_MS);
         }
 
         var deployment = deploymentHelper.readScreen(MAX_POLAR_RALLY_STAMINA_COST);
@@ -439,9 +577,7 @@ private RallyLaunchResult launchSingleRallyFlow(int polarLevel, boolean useFlag,
                 TemplatesEnum.DEPLOY_BUTTON,
                 SearchConfigConstants.SINGLE_WITH_RETRIES);
         if (!deploy.isFound()) {
-            String detail = "Deploy button not found after formation setup; known causes: no troops, flag locked, autojoin consumed the march slot, or unexpected formation screen";
-            logWarning(routineLogPolarTerrorHuntingLine("Deployment decision: " + detail));
-            return fail(RallyLaunchOutcome.DEPLOY_NOT_FOUND, detail);
+            return deployNotFound();
         }
 
         if (deploymentHelper.isDeployCostRed()) {
@@ -453,7 +589,10 @@ private RallyLaunchResult launchSingleRallyFlow(int polarLevel, boolean useFlag,
 
             logInfo(routineLogPolarTerrorHuntingLine("Stamina gate: pressing Deploy to open the obtain-more dialog"));
             tapInside(deploy);
-            sleepTask(1000);
+            if (!templateSearchHelper.awaitSettled(SCREEN_TIMEOUT_MS, STAMINA_USE_BUTTON).isSettled()) {
+                return fail(RallyLaunchOutcome.STAMINA_REFILL_FAILED,
+                        "The obtain-more dialog with its Use button did not appear");
+            }
 
             StaminaTopUpResult refill = staminaHelper.refillFromOpenDialog(
                     rallyStaminaCost, staminaItemReserve);
@@ -480,29 +619,22 @@ private RallyLaunchResult launchSingleRallyFlow(int polarLevel, boolean useFlag,
                     "Bear Trap protection became active before deployment");
         }
         tapInside(deploy);
-        sleepTask(2000);
 
-        if (deploymentHelper.isSameTargetDialog()) {
+        // World counts only on a frame without Deploy, and has to hold for a second frame.
+        ScreenMatch result = templateSearchHelper.awaitSettled(DEPLOY_RESULT_TIMEOUT_MS,
+                DeploymentHelper.SAME_TARGET_DIALOG, DEPLOY_BUTTON.leaving(), WORLD_ANCHOR);
+        if (result.shows(TemplatesEnum.TROOPS_ALREADY_MARCHING)) {
             leaveSameTargetDialog();
             return fail(RallyLaunchOutcome.TARGET_ALREADY_TAKEN,
                     "Another player's troops are already marching toward this target; the rally was cancelled");
         }
-
-        deploy = templateSearchHelper.locatePattern(
-                TemplatesEnum.DEPLOY_BUTTON,
-                SearchConfigConstants.SINGLE_WITH_RETRIES);
-        if (deploy.isFound()) {
-            logWarning(routineLogPolarTerrorHuntingLine(String.format(
-                    "Deployment result: Deploy still visible at %s score=%.2f; rally not confirmed",
-                    deploy.getPoint(), deploy.getMatchScore())));
+        if (result.lastSaw(TemplatesEnum.DEPLOY_BUTTON)) {
+            logWarning(routineLogPolarTerrorHuntingLine(
+                    "Deployment result: Deploy still visible; rally not confirmed"));
             return fail(RallyLaunchOutcome.DEPLOY_NOT_CONFIRMED,
                     "Deploy button remained visible after pressing; likely blocked by stamina, troops, march slot, or formation validation");
         }
-
-        ImageSearchResultData worldAnchor = templateSearchHelper.locatePattern(
-                TemplatesEnum.GAME_HOME_WORLD,
-                SearchConfigConstants.RESILIENT);
-        if (!worldAnchor.isFound()) {
+        if (!result.shows(TemplatesEnum.GAME_HOME_WORLD)) {
             logWarning(routineLogPolarTerrorHuntingLine(
                     "Deployment result: Deploy disappeared but World anchor was not verified; not treating this as a confirmed rally"));
             return fail(RallyLaunchOutcome.DEPLOY_NOT_CONFIRMED,
@@ -513,48 +645,53 @@ private RallyLaunchResult launchSingleRallyFlow(int polarLevel, boolean useFlag,
 
         staminaHelper.subtractStamina(rallyStaminaCost, true);
 
-        if (travelTimeSeconds > 0) {
-            long returnTimeSeconds = rallySetTimeSeconds + travelTimeSeconds * 2 + RALLY_RETURN_SAFETY_SECONDS;
-            LocalDateTime returnTime = LocalDateTime.now().plusSeconds(returnTimeSeconds);
-            registerDeploymentFlow(profile.getId(), returnTime);
-            logInfo(routineLogPolarTerrorHuntingLine(String.format(
-                    "Rally scheduled: returnAt=%s setSeconds=%d travelSeconds=%d staminaCost=%d",
-                    GameTimeUtils.formatCountdown(returnTime),
-                    rallySetTimeSeconds,
-                    travelTimeSeconds,
-                    rallyStaminaCost)));
-        } else {
-            logWarning(routineLogPolarTerrorHuntingLine("Could not parse travel time via OCR. Holding slot for "
-                    + UNKNOWN_TRAVEL_HOLD_MINUTES + " minutes."));
-            registerDeploymentFlow(profile.getId(), LocalDateTime.now().plusMinutes(UNKNOWN_TRAVEL_HOLD_MINUTES));
-        }
+        PolarRally rally = PolarRally.launched(marchNumber, LocalDateTime.now(),
+                Duration.ofSeconds(rallySetTimeSeconds),
+                travelTimeSeconds > 0 ? Duration.ofSeconds(travelTimeSeconds) : null, oneTroop);
+        List<PolarRally> rallies = new ArrayList<>(ralliesPossiblyOut());
+        rallies.add(rally);
+        activeRallies.put(profile.getId(), List.copyOf(rallies));
+        logInfo(routineLogPolarTerrorHuntingLine(String.format(
+                "Rally tracked: nextLook=%s latestReturn=%s setSeconds=%d travelSeconds=%s staminaCost=%d",
+                GameTimeUtils.formatCountdown(rally.nextLook()),
+                GameTimeUtils.formatCountdown(rally.latestRelease()),
+                rallySetTimeSeconds,
+                travelTimeSeconds > 0 ? Long.toString(travelTimeSeconds) : "unreadable",
+                rallyStaminaCost)));
 
         return ok("Rally deployed and World anchor verified");
     }
 
 // Backing out of the confirmation returns to the formation screen, from where one more back press
 // reaches World. Neither stamina nor a march slot has been spent at that point.
+// The second press is sent only from a recognized formation screen.
 private void leaveSameTargetDialog() {
         pressBack();
-        sleepTask(800);
-        pressBack();
-        sleepTask(800);
-
-        ImageSearchResultData worldAnchor = templateSearchHelper.locatePattern(
-                TemplatesEnum.GAME_HOME_WORLD,
-                SearchConfigConstants.SINGLE_WITH_RETRIES);
-        if (!worldAnchor.isFound()) {
+        ScreenMatch behindDialog = templateSearchHelper.awaitSettled(SCREEN_TIMEOUT_MS,
+                DeploymentHelper.SAME_TARGET_DIALOG.leaving(), DEPLOY_BUTTON, WORLD_ANCHOR);
+        if (behindDialog.shows(TemplatesEnum.DEPLOY_BUTTON)) {
+            pressBack();
+            behindDialog = templateSearchHelper.awaitSettled(
+                    SCREEN_TIMEOUT_MS, DEPLOY_BUTTON.leaving(), WORLD_ANCHOR);
+        }
+        if (!behindDialog.shows(TemplatesEnum.GAME_HOME_WORLD)) {
             logWarning(routineLogPolarTerrorHuntingLine(
-                    "World anchor not verified after cancelling; the next run re-navigates"));
+                    "World anchor not verified after cancelling; the next search re-navigates"));
         }
     }
 
+private RallyLaunchResult deployNotFound() {
+        String detail = "Deploy button not found after formation setup; known causes: no troops, flag locked, autojoin consumed the march slot, or unexpected formation screen";
+        logWarning(routineLogPolarTerrorHuntingLine("Deployment decision: " + detail));
+        return fail(RallyLaunchOutcome.DEPLOY_NOT_FOUND, detail);
+    }
+
 // Picks the next useful wake-up when every march slot is busy. Rallies this routine launched itself
-// carry exact return times; the panel contributes exact returning countdowns or conservative recheck
+// name their next look; the panel contributes exact returning countdowns or conservative recheck
 // hints for gather, rally, attack, and stationed rows.
 private LocalDateTime resolveNoSlotRetry(List<MarchSlotState> marchQueue) {
         LocalDateTime now = LocalDateTime.now();
-        LocalDateTime earliest = resolveEarliestReturn(profile.getId());
+        LocalDateTime earliest = nextLookAtRallies().orElse(null);
 
         LocalDateTime panelEstimate = MarchSlotAvailabilityEstimator
                 .estimateEarliestCheckAt(marchQueue, now, MARCH_SLOT_ESTIMATE_SETTINGS)
@@ -572,6 +709,19 @@ private LocalDateTime resolveNoSlotRetry(List<MarchSlotState> marchQueue) {
 
         LocalDateTime floor = now.plusSeconds(MIN_RETRY_SECONDS);
         return earliest.isBefore(floor) ? floor : earliest;
+    }
+
+/** After a restart the rally that holds the heroes is not tracked, but its row still has a countdown. */
+private LocalDateTime retryForUntrackedMarch(List<MarchSlotState> marchQueue) {
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime usualRetry = now.plusMinutes(RALLY_FAILURE_RETRY_MINUTES);
+        List<MarchSlotState> timedMarches = marchQueue.stream()
+                .filter(march -> !march.isIdle() && march.countdown() != null).toList();
+        return MarchSlotAvailabilityEstimator
+                .estimateEarliestCheckAt(timedMarches, now, MARCH_SLOT_ESTIMATE_SETTINGS)
+                .map(estimate -> estimate.isBefore(now.plusSeconds(MIN_RETRY_SECONDS))
+                        ? now.plusSeconds(MIN_RETRY_SECONDS) : estimate)
+                .filter(usualRetry::isAfter).orElse(usualRetry);
     }
 
 private int requiredStaminaForRally() {
@@ -613,6 +763,7 @@ private boolean staminaCouldSupportRally() {
 // dialog instead of waiting out the regeneration, so reserve and item usage stop contradicting.
 private boolean ensureStaminaForRally() {
         int required = requiredStaminaForRally();
+        staminaHelper.syncWithHudNumber();
         int current = staminaHelper.getCurrentStamina();
         if (current >= required)
             return true;
@@ -652,6 +803,10 @@ private void hydrateConfiguration() {
         this.minStaminaLevel = (configReserve != null) ? configReserve : DEFAULT_STAMINA_RESERVE;
         this.refreshStaminaLevel = this.minStaminaLevel + 50;
 
+        Boolean configuredOneTroop = profile.getConfig(ConfigurationKeyEnum.POLAR_TERROR_ONE_TROOP_BOOL, Boolean.class);
+        this.oneTroop = configuredOneTroop != null && configuredOneTroop;
+        this.levelConfirmed = false;
+
         Boolean configuredUseItems = profile.getConfig(ConfigurationKeyEnum.POLAR_TERROR_USE_STAMINA_ITEMS_BOOL, Boolean.class);
         this.useStaminaItems = configuredUseItems != null && configuredUseItems;
 
@@ -667,6 +822,12 @@ private void hydrateConfiguration() {
         this.effectiveExpertBonusState = configuredExpertBonusState;
         this.rewardDetailsLayoutResolved = false;
         this.specialRewardsBudget = new PolarSpecialRewardsBudget();
+        RememberedRewards remembered = rememberedRewards.get(profile.getId());
+        this.rewardCountIsRemembered = remembered != null && remembered.remaining() > 0
+                && remembered.validUntil().isAfter(LocalDateTime.now());
+        if (rewardCountIsRemembered) {
+            specialRewardsBudget.recordInitialRead(remembered.remaining());
+        }
 
         this.maxMarches = Math.min(6, Math.max(1, this.maxMarches));
 
@@ -686,29 +847,42 @@ private void hydrateConfiguration() {
     }
 
 private Integer inspectSpecialRewards() {
-        ImageSearchResultData magnifyingGlass = templateSearchHelper.locatePattern(
-                TemplatesEnum.POLAR_TERROR_TAB_MAGNIFYING_GLASS_ICON,
-                SearchConfigConstants.SINGLE_WITH_RETRIES);
-        sleepTask(500);
-
-        if (!magnifyingGlass.isFound()) {
+        ScreenMatch detailsIcon = templateSearchHelper.awaitSettled(SCREEN_TIMEOUT_MS, REWARD_DETAILS_ICON);
+        if (!detailsIcon.isSettled()) {
             return null;
         }
 
-        tapInside(magnifyingGlass);
-        sleepTask(2000);
-
-        resolveRewardDetailsLayout();
-        Integer remaining = searchSpecialRewardsValue(rewardDetailsLayout());
+        tapInside(detailsIcon.hit());
+        Integer remaining = null;
+        if (awaitRewardDetails()) {
+            resolveRewardDetailsLayout();
+            remaining = searchSpecialRewardsValue(rewardDetailsLayout());
+        }
         if (remaining == null) {
             specialRewardsFailureSnapshot = TaskDiagnosticSnapshots.capture(
                     emuManager, EMULATOR_NUMBER, "polarterror", "special-rewards-read-failed");
             logWarning(routineLogPolarTerrorHuntingLine(
-                    "Special Rewards could not be read while Reward Details was open; " + specialRewardsFailureSnapshot));
+                    "Special Rewards could not be read after opening Reward Details; " + specialRewardsFailureSnapshot));
+            return null;
         }
         tapNear(CommonGameAreas.POLAR_REWARD_DETAILS_CLOSE);
-        sleepTask(500);
         return remaining;
+    }
+
+// The Expert Bonus probe and the counter each get one look, so the dialog must be drawn first. Both
+// layouts show the Special Rewards header in one of two places, or the exhausted label.
+private boolean awaitRewardDetails() {
+        for (int check = 1; check <= REWARD_DETAILS_CHECKS; check++) {
+            if (isSpecialRewardsExhausted()
+                    || readSpecialRewardsHeader(CommonGameAreas.POLAR_SPECIAL_REWARDS_WITHOUT_EXPERT_HEADER) != null
+                    || readSpecialRewardsHeader(CommonGameAreas.POLAR_SPECIAL_REWARDS_WITH_EXPERT_HEADER) != null) {
+                return true;
+            }
+            if (check < REWARD_DETAILS_CHECKS) {
+                sleepTask(REWARD_DETAILS_CHECK_PAUSE_MS);
+            }
+        }
+        return false;
     }
 
 private void resolveRewardDetailsLayout() {
@@ -757,29 +931,27 @@ private Integer searchSpecialRewardsValue(PolarRewardDetailsLayout.Mapping layou
     }
 
 private Integer readVisibleSpecialRewardsCount(AreaData headerArea) {
-        if (templateSearchHelper.locatePattern(
-                TemplatesEnum.POLAR_TERROR_TAB_SPECIAL_REWARDS,
-                SearchConfigConstants.QUICK_SEARCH).isFound()) {
-            logInfo(routineLogPolarTerrorHuntingLine("Special rewards counter: 0 left"));
-            return 0;
-        }
-
-        Integer count = integerHelper.attemptRecognition(
-                headerArea,
-                1,
-                0L,
-                CommonOCRSettings.POLAR_SPECIAL_REWARDS_SETTINGS,
-                text -> text != null && text.toLowerCase().matches(
-                        ".*special\\s*rewards\\s*\\(?\\s*\\d+\\s*left.*"),
-                text -> {
-                    String countText = text.toLowerCase().replaceFirst(
-                            ".*special\\s*rewards\\s*\\(?\\s*(\\d+)\\s*left.*", "$1");
-                    return Integer.parseInt(countText);
-                });
+        Integer count = isSpecialRewardsExhausted() ? Integer.valueOf(0) : readSpecialRewardsHeader(headerArea);
         if (count != null) {
             logInfo(routineLogPolarTerrorHuntingLine("Special rewards counter: " + count + " left"));
         }
         return count;
+    }
+
+private boolean isSpecialRewardsExhausted() {
+        return templateSearchHelper.locatePattern(
+                TemplatesEnum.POLAR_TERROR_TAB_SPECIAL_REWARDS,
+                SearchConfigConstants.QUICK_SEARCH).isFound();
+    }
+
+private Integer readSpecialRewardsHeader(AreaData headerArea) {
+        return integerHelper.attemptRecognition(
+                headerArea,
+                1,
+                0L,
+                CommonOCRSettings.POLAR_SPECIAL_REWARDS_SETTINGS,
+                text -> text != null && text.toLowerCase().matches(SPECIAL_REWARDS_COUNT_PATTERN),
+                text -> Integer.parseInt(text.toLowerCase().replaceFirst(SPECIAL_REWARDS_COUNT_PATTERN, "$1")));
     }
 
 private String failureSnapshotType(RallyLaunchOutcome outcome) {
@@ -788,44 +960,45 @@ private String failureSnapshotType(RallyLaunchOutcome outcome) {
 
 private boolean openUpPolarsMenu(int polarLevel) {
 
-        ImageSearchResultData polarTerror = ImageSearchResultData.miss();
-        for (int attempt = 1; attempt <= 2 && !polarTerror.isFound(); attempt++) {
+        ScreenMatch searchTab = null;
+        for (int attempt = 1; attempt <= 2 && !showsPolarTab(searchTab); attempt++) {
             navigationHelper.ensureCorrectScreenLocation(getRequiredStartLocation());
             logInfo(routineLogPolarTerrorHuntingLine(String.format(
                     "Search panel attempt %d/2: opening world search area", attempt)));
             tapInside(new PointData(25, 850), new PointData(67, 898));
-            sleepTask(1200);
 
-            swipe(new PointData(40, 913), new PointData(678, 913));
-            sleepTask(500);
-
-            polarTerror = templateSearchHelper.locatePattern(
-                    TemplatesEnum.POLAR_TERROR_SEARCH_ICON,
-                    SearchConfigConstants.SINGLE_WITH_RETRIES);
-            for (int i = 0; i < 3 && !polarTerror.isFound(); i++) {
+            // Another tab proves that the panel is open and only the strip position is wrong.
+            searchTab = templateSearchHelper.awaitSettled(
+                    SEARCH_TAB_TIMEOUT_MS, POLAR_TAB_SELECTED, POLAR_TAB_ICON, BEAST_TAB_ICON);
+            for (int i = 0; i < 4 && !showsPolarTab(searchTab); i++) {
                 swipe(new PointData(40, 913), new PointData(678, 913));
-                sleepTask(500);
-                polarTerror = templateSearchHelper.locatePattern(
-                        TemplatesEnum.POLAR_TERROR_SEARCH_ICON,
-                        SearchConfigConstants.SINGLE_WITH_RETRIES);
+                searchTab = templateSearchHelper.awaitSettled(SEARCH_TAB_TIMEOUT_MS, POLAR_TAB_ICON);
             }
 
-            if (!polarTerror.isFound()) {
+            // The next attempt or the end of the task normalizes the screen. Back would be blind here:
+            // when the panel never opened, it raises the quit-game dialog over World.
+            if (!showsPolarTab(searchTab)) {
                 logWarning(routineLogPolarTerrorHuntingLine(String.format(
                         "Search panel attempt %d/2: Polar Terror tab not verified", attempt)));
-                pressBack();
-                sleepTask(500);
             }
         }
 
-        if (!polarTerror.isFound()) {
+        if (!showsPolarTab(searchTab)) {
             logWarning(routineLogPolarTerrorHuntingLine("Polar Terror tab not found after swiping search tabs"));
             return false;
         }
 
-        tapInside(polarTerror);
-        sleepTask(500);
-        if (polarLevel != -1) {
+        // The panel reopens on the tab that was used last.
+        boolean isPolarTabOpen = searchTab.meets(POLAR_TAB_SELECTED);
+        if (!isPolarTabOpen) {
+            tapInside(searchTab.hit());
+        }
+        // Every creature tab has a level in the same place, so the open tab has to be the Polar one.
+        if (!isPolarTabOpen && !templateSearchHelper.awaitSettled(SCREEN_TIMEOUT_MS, POLAR_TAB_SELECTED).isSettled()) {
+            logWarning(routineLogPolarTerrorHuntingLine("Polar Terror tab was pressed but its panel did not appear"));
+            return false;
+        }
+        if (polarLevel != -1 && !levelConfirmed) {
             boolean levelSelected;
             if (huntHighestLevel) {
                 levelSelected = selectHighestPolarLevel();
@@ -846,23 +1019,33 @@ private boolean openUpPolarsMenu(int polarLevel) {
                 reschedule(retryAt);
                 return false;
             }
+            levelConfirmed = true;
         }
 
         tapInside(
                 CommonGameAreas.POLAR_SEARCH_BUTTON.topLeft(),
                 CommonGameAreas.POLAR_SEARCH_BUTTON.bottomRight());
-        sleepTask(1500);
         return true;
+    }
+
+private static boolean showsPolarTab(ScreenMatch match) {
+        return match != null && match.shows(TemplatesEnum.POLAR_TERROR_SEARCH_ICON);
     }
 
 private RallyLaunchResult openUpRallyMenu() {
 
-        ImageSearchResultData rallyButton = templateSearchHelper.locatePattern(
-                TemplatesEnum.RALLY_BUTTON,
-                SearchConfigConstants.SINGLE_WITH_RETRIES);
-        sleepTask(500);
-
-        if (!rallyButton.isFound()) {
+        ScreenMatch target = templateSearchHelper.awaitSettled(TARGET_TIMEOUT_MS, RALLY_BUTTON);
+        // The search can come back empty right after a kill. Only the open Polar panel is searched again.
+        if (!target.isSettled() && templateSearchHelper.awaitSettled(
+                EMPTY_SEARCH_CHECK_TIMEOUT_MS, POLAR_TAB_SELECTED).isSettled()) {
+            logInfo(routineLogPolarTerrorHuntingLine("The search found no target; searching once more"));
+            tapInside(
+                    CommonGameAreas.POLAR_SEARCH_BUTTON.topLeft(),
+                    CommonGameAreas.POLAR_SEARCH_BUTTON.bottomRight());
+            target = templateSearchHelper.awaitSettled(TARGET_TIMEOUT_MS, RALLY_BUTTON);
+        }
+        ImageSearchResultData rallyButton = target.hit();
+        if (!target.isSettled()) {
             return fail(RallyLaunchOutcome.RALLY_BUTTON_MISSING,
                     "Rally button was not found after Polar Terror search; known causes: no target found, locked level, or wrong result screen");
         }
@@ -875,26 +1058,27 @@ private RallyLaunchResult openUpRallyMenu() {
                     "Bear Trap protection became active before opening the rally");
         }
         tapInside(rallyButton);
-        sleepTask(1000);
 
-        if (deploymentHelper.isMarchQueueFull()) {
-            sleepTask(500);
+        ScreenMatch rallyResult = templateSearchHelper.awaitSettled(
+                SCREEN_TIMEOUT_MS, DeploymentHelper.MARCH_QUEUE_FULL_POPUP, HOLD_RALLY_BUTTON);
+        if (rallyResult.shows(TemplatesEnum.RALLY_MARCH_QUEUE_FULL)) {
+            tapNear(CommonGameAreas.RALLY_MARCH_QUEUE_FULL_CLOSE);
             return fail(RallyLaunchOutcome.MARCH_QUEUE_FULL,
                     "March Queue popup opened after pressing Rally; no march slot available for a new rally");
         }
-
-        ImageSearchResultData holdRallyButton = templateSearchHelper.locatePattern(
-                TemplatesEnum.RALLY_HOLD_BUTTON,
-                SearchConfigConstants.SINGLE_WITH_RETRIES);
-        if (!holdRallyButton.isFound()) {
+        if (!rallyResult.isSettled()) {
             logWarning(routineLogPolarTerrorHuntingLine("Hold Rally button not found after pressing Rally"));
             return fail(RallyLaunchOutcome.HOLD_RALLY_MISSING,
                     "Hold Rally button was not found after pressing Rally");
         }
 
         rallySetTimeSeconds = deploymentHelper.readRallySetTimeSeconds(DEFAULT_RALLY_SET_TIME_SECONDS);
-        tapInside(holdRallyButton);
-        sleepTask(1000);
+        tapInside(rallyResult.hit());
+        if (!templateSearchHelper.awaitSettled(SCREEN_TIMEOUT_MS, DeploymentHelper.NO_TROOPS_NOTICE,
+                DEPLOY_BUTTON, DeploymentHelper.EQUALIZE_BUTTON).isSettled()) {
+            return fail(RallyLaunchOutcome.DEPLOY_NOT_FOUND,
+                    "The formation screen did not appear after pressing Hold Rally");
+        }
         return ok("Hold Rally opened formation screen");
     }
 
@@ -910,7 +1094,7 @@ private boolean selectHighestPolarLevel() {
 
         for (int attempt = 1; attempt <= LEVEL_SELECTOR_MAX_ADJUSTMENTS; attempt++) {
             tapInside(LEVEL_PLUS_BUTTON, LEVEL_PLUS_BUTTON, LEVEL_SELECTOR_SWEEP_TAPS, 40);
-            sleepTask(500);
+            sleepTask(LEVEL_CHANGE_SETTLE_MS);
 
             Integer updatedLevel = readPolarLevelSelection();
             if (updatedLevel == null) {
@@ -942,7 +1126,7 @@ private boolean selectPolarLevel(int polarLevel) {
             logWarning(routineLogPolarTerrorHuntingLine(
                     "Level selector: OCR unreadable; resetting to the selector minimum before retrying"));
             tapInside(LEVEL_MINUS_BUTTON, LEVEL_MINUS_BUTTON, LEVEL_SELECTOR_SWEEP_TAPS, 40);
-            sleepTask(500);
+            sleepTask(LEVEL_CHANGE_SETTLE_MS);
             currentLevel = readPolarLevelSelection();
         }
         if (currentLevel == null) {
@@ -958,7 +1142,7 @@ private boolean selectPolarLevel(int polarLevel) {
                     "Level selector: current=%d target=%d; adjusting with %d %s tap(s)",
                     currentLevel, polarLevel, Math.abs(delta), delta > 0 ? "plus" : "minus")));
             tapInside(button, button, Math.abs(delta), 60);
-            sleepTask(500);
+            sleepTask(LEVEL_CHANGE_SETTLE_MS);
 
             Integer updatedLevel = readPolarLevelSelection();
             if (updatedLevel == null) {

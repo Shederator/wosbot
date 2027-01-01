@@ -45,6 +45,7 @@ public final class CommonGameAreas {
     public static final AreaData PROFILE_AVATAR        = region(24, 24, 61, 61);
     // The can and stamina value remain in this HUD band in both City and World.
     public static final AreaData HUD_STAMINA_ENTRY     = region(8, 101, 105, 126);
+    public static final AreaData HUD_STAMINA_NUMBER    = region(30, 97, 80, 116);
     public static final AreaData STAMINA_OCR_AREA      = region(324, 255, 477, 289);
     public static final AreaData SPENT_STAMINA_OCR_AREA = region(540, 1215, 590, 1245);
     // English "Tap anywhere to exit" hints are rendered in this lower strip on result overlays.
@@ -217,6 +218,12 @@ public final class CommonGameAreas {
     // Equalize sits in the bottom button bar, but its x shifts once a profile unlocks the Balance
     // button beside it, so it is matched inside the bar rather than tapped at a fixed point.
     public static final AreaData RALLY_BOTTOM_BUTTON_BAR      = region(0, 1130, 460, 1279);
+    // "Withdraw All" empties the lineup's troops but keeps its heroes; with no troops it reads Quick Select.
+    public static final AreaData RALLY_WITHDRAW_ALL_BUTTON    = region(45, 1160, 92, 1210);
+    // Plus button of the first troop row; one tap on an emptied row adds exactly one troop.
+    public static final AreaData RALLY_FIRST_TROOP_PLUS       = region(642, 703, 674, 731);
+    // Plain strip of the Deploy button left of its label: blue with troops, grey without.
+    public static final AreaData RALLY_DEPLOY_BUTTON_FACE     = region(420, 1205, 480, 1235);
     public static final AreaData RALLY_TROOP_TRAINING_AREA    = region(190, 900, 530, 1060);
     public static final AreaData RALLY_MARCH_QUEUE_FULL_AREA  = region(220, 300, 500, 380);
     public static final PointData RALLY_MARCH_QUEUE_FULL_CLOSE = point(640, 338);
