@@ -249,7 +249,9 @@ public final class CommonGameAreas {
     //
     // Reachable both from a red deploy cost and straight from the profile stamina bar.
 
-    public static final AreaData STAMINA_DIALOG_ITEM_COUNT  = region(116, 535, 154, 570);
+    // The item's own row moves with the rows above it; StaminaDialogRows finds it.
+    public static final AreaData STAMINA_DIALOG_ITEM_ICON   = region(56, 478, 152, 570);
+    public static final AreaData STAMINA_DIALOG_ITEM_COUNT  = region(108, 535, 154, 570);
     public static final AreaData STAMINA_DIALOG_USE_BUTTON  = region(490, 480, 670, 565);
     public static final PointData STAMINA_DIALOG_CLOSE      = point(665, 135);
     // Includes the complete first digit. Starting at x=510 clipped its left half on the Intel

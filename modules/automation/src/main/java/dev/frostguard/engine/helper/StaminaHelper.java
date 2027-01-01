@@ -1,5 +1,6 @@
 package dev.frostguard.engine.helper;
 
+import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.configs.TpMessageSeverityEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.RawImageData;
@@ -20,12 +21,15 @@ import dev.frostguard.vision.ocr.ResilientOcrExecutor;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.Optional;
 
 // Orchestrates stamina tracking: OCR reads, regen delay computation,
 // availability gating, item top-ups, and travel time parsing.
 public class StaminaHelper {
 
     private static final int STAMINA_DIALOG_SETTLE_MS = 1000;
+    private static final long ITEM_ROW_TIMEOUT_MS = 4_000L;
+    private static final long ITEM_ROW_CHECK_PAUSE_MS = 200L;
     private static final int STAMINA_OCR_ATTEMPTS = 5;
     private static final long STAMINA_OCR_RETRY_MS = 200L;
 
@@ -193,10 +197,8 @@ public class StaminaHelper {
     }
 
     private StaminaTopUpResult useItemsInOpenDialog(int targetStamina, int itemReserve) {
-        var useButton = device.locatePattern(deviceSlot, dev.frostguard.api.configs.TemplatesEnum.STAMINA_ITEM_USE_BUTTON,
-                CommonGameAreas.STAMINA_DIALOG_USE_BUTTON.topLeft(),
-                CommonGameAreas.STAMINA_DIALOG_USE_BUTTON.bottomRight(), 85);
-        if (!useButton.isFound()) {
+        var itemRow = awaitItemRow();
+        if (itemRow.isEmpty()) {
             emitWarn("Chief Stamina Use button not found in the obtain-more dialog");
             return StaminaTopUpResult.uiNotFound();
         }
@@ -210,29 +212,53 @@ public class StaminaHelper {
 
             @Override
             public Integer readItemCount() {
-                return readDialogNumber(CommonGameAreas.STAMINA_DIALOG_ITEM_COUNT,
+                return readDialogNumber(itemRow.get().itemCount(),
                         CommonOCRSettings.SPENT_STAMINA_SETTINGS, "chief stamina item count");
             }
 
             @Override
             public boolean useItem() {
-                var currentUseButton = device.locatePattern(
-                        deviceSlot,
-                        dev.frostguard.api.configs.TemplatesEnum.STAMINA_ITEM_USE_BUTTON,
-                        CommonGameAreas.STAMINA_DIALOG_USE_BUTTON.topLeft(),
-                        CommonGameAreas.STAMINA_DIALOG_USE_BUTTON.bottomRight(),
-                        85);
-                if (!currentUseButton.isFound()) {
+                var currentRow = findItemRow();
+                if (currentRow.isEmpty()) {
                     emitWarn("Chief Stamina Use button disappeared during top-up");
                     return false;
                 }
-                taps.tapInside(currentUseButton);
+                taps.tapInside(currentRow.get().useButton());
                 pause(600);
                 return true;
             }
         }, targetStamina, itemReserve);
         logTopUpResult(result, targetStamina, itemReserve);
         return result;
+    }
+
+    /**
+     * The dialog can take seconds to draw right after a game start, and it grows while it opens. A count
+     * read during that lost its last digit, so the row has to stand still on two checks.
+     */
+    private Optional<StaminaDialogRows.ItemRow> awaitItemRow() {
+        long deadline = System.nanoTime() + ITEM_ROW_TIMEOUT_MS * 1_000_000L;
+        Optional<StaminaDialogRows.ItemRow> previous = Optional.empty();
+        while (true) {
+            Optional<StaminaDialogRows.ItemRow> row = findItemRow();
+            if (row.isPresent() && previous.isPresent() && row.get().standsWhere(previous.get())) {
+                return row;
+            }
+            // One slow look may use up the time, so a row seen for the first time still gets its second check.
+            boolean firstSighting = row.isPresent() && previous.isEmpty();
+            if (Thread.currentThread().isInterrupted() || System.nanoTime() >= deadline && !firstSighting) {
+                return Optional.empty();
+            }
+            previous = row;
+            pause(ITEM_ROW_CHECK_PAUSE_MS);
+        }
+    }
+
+    private Optional<StaminaDialogRows.ItemRow> findItemRow() {
+        RawImageData frame = device.captureScreen(deviceSlot);
+        return StaminaDialogRows.findItemRow(ImageConverter.toBufferedImage(frame),
+                area -> device.locatePattern(deviceSlot, frame, TemplatesEnum.STAMINA_ITEM_USE_BUTTON,
+                        area.topLeft(), area.bottomRight(), 85));
     }
 
     private void logTopUpResult(StaminaTopUpResult result, int targetStamina, int itemReserve) {
