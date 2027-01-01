@@ -4,19 +4,19 @@ import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.*;
 import dev.frostguard.engine.nav.SearchConfigConstants;
+import dev.frostguard.engine.helper.NavigationHelper;
+import dev.frostguard.engine.helper.TemplateSearchHelper;
+import dev.frostguard.engine.nav.CommonGameAreas;
+import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.service.ConfigService;
 import dev.frostguard.engine.service.TaskManagementService;
 import dev.frostguard.vision.convert.GameTimeUtils;
-import dev.frostguard.vision.convert.RegexNumberParser;
 import dev.frostguard.vision.ocr.ResilientOcrExecutor;
-import java.awt.*;
 import java.time.*;
-import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.List;
-import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import static dev.frostguard.api.configs.ConfigurationKeyEnum.*;
 import static dev.frostguard.api.configs.TemplatesEnum.*;
@@ -40,26 +40,6 @@ private static final PointData TRAINING_CAMP_TAP_MIN_VALUE = new PointData(310, 
 
 private static final PointData TRAINING_CAMP_TAP_MAX_VALUE = new PointData(450, 730);
 
-private static final PointData MINISTRY_CONFIRM_MIN_VALUE = new PointData(440, 770);
-
-private static final PointData MINISTRY_CONFIRM_MAX_VALUE = new PointData(580, 800);
-
-private static final PointData MINISTRY_DETAILS_MIN_VALUE = new PointData(534, 692);
-
-private static final PointData MINISTRY_DETAILS_MAX_VALUE = new PointData(633, 720);
-
-private static final PointData MINISTRY_MORE_DETAILS_MIN_VALUE = new PointData(532, 1057);
-
-private static final PointData MINISTRY_MORE_DETAILS_MAX_VALUE = new PointData(617, 1152);
-
-private static final PointData TROOP_COUNT_INPUT_MIN_VALUE = new PointData(470, 1038);
-
-private static final PointData TROOP_COUNT_INPUT_MAX_VALUE = new PointData(615, 1085);
-
-private static final PointData TRAIN_TIME_TOP_LEFT_MS = new PointData(427, 1202);
-
-private static final PointData TRAIN_TIME_BOTTOM_RIGHT_MS = new PointData(654, 1237);
-
 private static final PointData TRAIN_TIME_STARTED_TOP_LEFT_MS = new PointData(434, 998);
 
 private static final PointData TRAIN_TIME_STARTED_BOTTOM_RIGHT_MS = new PointData(584, 1028);
@@ -68,21 +48,9 @@ private static final PointData PROMOTION_TIME_TOP_LEFT_MS = new PointData(398, 8
 
 private static final PointData PROMOTION_TIME_BOTTOM_RIGHT_MS = new PointData(642, 935);
 
-private static final PointData MINISTRY_TIME_TOP_LEFT_MS = new PointData(397, 1069);
-
-private static final PointData MINISTRY_TIME_BOTTOM_RIGHT_MS = new PointData(596, 1094);
-
 private static final PointData POPUP_DISMISS_MIN_VALUE = new PointData(1, 0);
 
 private static final PointData POPUP_DISMISS_MAX_VALUE = new PointData(720, 0);
-
-private static final PointData TAB_SWIPE_RIGHT_START_VALUE = new PointData(610, 140);
-
-private static final PointData TAB_SWIPE_RIGHT_END_VALUE = new PointData(130, 140);
-
-private static final PointData TAB_SWIPE_LEFT_START_VALUE = new PointData(500, 128);
-
-private static final PointData TAB_SWIPE_LEFT_END_VALUE = new PointData(630, 143);
 
 private static final PointData TROOP_LIST_LEFT_VALUE = new PointData(73, 785);
 
@@ -104,11 +72,12 @@ private static final int UPGRADING_RESCHEDULE_MINUTES_VALUE = 10;
 
 private static final int TRAINING_BUTTON_RETRY_MINUTES_VALUE = 5;
 
-private static final int MINISTRY_PROTECTION_WINDOW_MINUTES_VALUE = 30;
+private static final int MAX_SLOT_LIST_PAGES_LIMIT = 10;
 
-private static final int MAX_SUNFIRE_TAB_SWIPES_LIMIT = 3;
+// Undated slot rows are resolved to their next occurrence, which is only unambiguous well inside one day.
+private static final Duration SLOT_LIST_HORIZON_VALUE = Duration.ofHours(20);
 
-private static final int TAB_RESET_SWIPES_VALUE = 2;
+private static final int SLOT_LIST_SWIPE_DURATION_MS = 900;
 
 private List<AreaData> queuesToCheck;
 
@@ -194,7 +163,10 @@ protected void loadConfiguration() {
             return;
         }
 
-        refreshMinistryAppointmentIfNeeded();
+        refreshMinistryAppointmentIfNeeded(latestBusyCompletion(analyzedQueues));
+        if (waitForAppointment()) {
+            return;
+        }
 
 
         List<LocalDateTime> allCompletionTimes = new ArrayList<>();
@@ -241,100 +213,324 @@ private enum QueueMood {
 private record QueueSlot(TroopTypeShape type, QueueMood status, LocalDateTime readyAt) {
     }
 
-private boolean shouldLimitTrainingForAppointmentFlow() {
-        if (!ministryAppointmentEnabled || appointmentTime == null) {
-            return false;
+private void refreshMinistryAppointmentIfNeeded(LocalDateTime readyAt) {
+        if (!ministryAppointmentEnabled) {
+            return;
         }
 
         LocalDateTime now = LocalDateTime.now();
-        LocalDateTime appointmentEnd = appointmentTime.plusMinutes(MINISTRY_PROTECTION_WINDOW_MINUTES_VALUE);
-
-        if (now.isBefore(appointmentTime)) {
-            Duration timeUntilAppointment = Duration.between(now, appointmentTime);
-            logInfo(routineLogTrainingLine(String.format("BEFORE appointment window. Time until appointment: %02d:%02d:%02d",
-                    timeUntilAppointment.toHours(),
-                    timeUntilAppointment.toMinutesPart(),
-                    timeUntilAppointment.toSecondsPart())));
-            return true;
-        } else if (now.isAfter(appointmentTime) && now.isBefore(appointmentEnd)) {
-            long minutesIntoAppointment = Duration.between(appointmentTime, now).toMinutes();
-            logInfo(routineLogTrainingLine(String.format("INSIDE appointment window (%d/%d minutes). Training maximum.",
-                    minutesIntoAppointment, MINISTRY_PROTECTION_WINDOW_MINUTES_VALUE)));
-            return false;
-        } else {
-            logInfo(routineLogTrainingLine("AFTER appointment window. Training maximum."));
-            return false;
+        if (appointmentTime != null && now.isBefore(appointmentTime.plus(MinisterSlotPlanner.SLOT_LENGTH))) {
+            logInfo(routineLogTrainingLine("Education Minister slot already held from "
+                    + appointmentTime.format(DATETIME_FORMATTER) + ". No new application."));
+            return;
         }
+
+        logInfo(routineLogTrainingLine("No upcoming Education Minister slot. Applying for one usable from "
+                + readyAt.format(DATETIME_FORMATTER) + "."));
+        Optional<LocalDateTime> reserved = reserveEducationMinisterSlot(readyAt);
+        navigationHelper.ensureCorrectScreenLocation(LaunchPoint.HOME);
+
+        if (reserved.isEmpty()) {
+            logWarning(routineLogTrainingLine("No Education Minister slot reserved. Training without a slot limit."));
+            return;
+        }
+
+        appointmentTime = reserved.get();
+        persistAppointmentTimeFlow();
+        logInfo(routineLogTrainingLine("Education Minister slot starts at " + appointmentTime.format(DATETIME_FORMATTER) + "."));
     }
 
-private boolean performLimitedTrainingForAppointment(QueueSlot queue) {
+private LocalDateTime latestBusyCompletion(List<QueueSlot> queues) {
         LocalDateTime now = LocalDateTime.now();
+        return extractExistingCompletionTimesFlow(queues).stream()
+                .filter(now::isBefore)
+                .max(LocalDateTime::compareTo)
+                .orElse(now);
+    }
 
-
-        Duration neededTime = Duration.between(now, appointmentTime);
-
-        logInfo(routineLogTrainingLine(String.format("Calculating limited training. Time until appointment: %02d:%02d:%02d",
-                neededTime.toHours(),
-                neededTime.toMinutesPart(),
-                neededTime.toSecondsPart())));
-
-
-        if (selectHighestUnlockedTroopLevel(troopTypeBeingTrained) == -1) {
-            logWarning(routineLogTrainingLine("No unlocked troop level confirmed. Skipping limited training."));
+private boolean waitForAppointment() {
+        if (!ministryAppointmentEnabled || appointmentTime == null || !LocalDateTime.now().isBefore(appointmentTime)) {
             return false;
         }
-
-        emuManager.captureScreen(EMULATOR_NUMBER);
-
-        Duration trainTime = extractMaxTrainingTimeFlow();
-        Integer maxTroops = extractMaxTroopCountFlow();
-
-        if (trainTime == null || maxTroops == null) {
-            logWarning(routineLogTrainingLine("Could not read training data. Training maximum as fallback."));
-
-
-            pressTrainButton();
-            isPromotionTraining = true;
-            return true;
-        }
-
-        if (maxTroops == 0) {
-            logWarning(routineLogTrainingLine("Max troops is zero. Zero training possible."));
-            return false;
-        }
-
-        trainOptimalTroopCountFlow(trainTime, maxTroops, neededTime);
+        // The bonus applies to batches started inside the window, so free queues wait instead of starting
+        // a batch at normal speed.
+        logInfo(routineLogTrainingLine("Education Minister slot starts in "
+                + formatDurationFlow(Duration.between(LocalDateTime.now(), appointmentTime))
+                + ". Leaving free queues idle until then."));
+        reschedule(appointmentTime);
         return true;
     }
 
-private void refreshMinistryAppointmentIfNeeded() {
-        if (!ministryAppointmentEnabled || appointmentTime == null) {
-            return;
+private Optional<LocalDateTime> reserveEducationMinisterSlot(LocalDateTime readyAt) {
+        if (!openEducationMinisterDialog()) {
+            return Optional.empty();
         }
 
-        LocalDateTime now = LocalDateTime.now();
-        long minutesSinceAppointment = ChronoUnit.MINUTES.between(appointmentTime, now);
-
-        if (minutesSinceAppointment < MINISTRY_PROTECTION_WINDOW_MINUTES_VALUE) {
-            logInfo(routineLogTrainingLine(String.format("Ministry appointment protected. %d minutes remaining.",
-                    MINISTRY_PROTECTION_WINDOW_MINUTES_VALUE - minutesSinceAppointment)));
-            return;
+        Instant now = Instant.now();
+        if (locateMinisterTarget(MINISTER_RELIEVE_BUTTON, CommonGameAreas.MINISTER_RELIEVE_SEARCH).isFound()) {
+            // Nobody registered for the windows since our slot, so the seat stays with this account until the
+            // next registered slot starts. Training now still gets the bonus.
+            String until = nextRegisteredSlot(now).map(Instant::toString).orElse("no later registration seen");
+            logInfo(routineLogTrainingLine("This account is still the Education Minister (next holder: " + until
+                    + "). Training now."));
+            return Optional.of(LocalDateTime.now());
         }
 
-        logInfo(routineLogTrainingLine("Ministry appointment protection expired. Inspecting for reappointment."));
-
-        if (!reachSunfireCastleTab()) {
-            logWarning(routineLogTrainingLine("Could not navigate to Sunfire Castle. Skipping ministry appointment update."));
-            return;
+        Optional<Instant> held = readReservedSlot(now);
+        if (held.isPresent()) {
+            logInfo(routineLogTrainingLine("This account already holds an Education Minister slot."));
+            return held.map(this::toLocalTime);
         }
 
-        applyForMinistryAppointmentFlow();
-        scanAndUpdateAppointmentTime();
+        Instant ready = readyAt.atZone(ZoneId.systemDefault()).toInstant();
+        Optional<Instant> applied = applyWithQuickApply(ready, now);
+        if (applied.isEmpty()) {
+            applied = applyFromSlotList(ready, now);
+        }
+        if (applied.isEmpty()) {
+            return Optional.empty();
+        }
 
-        persistAppointmentTimeFlow();
+        Optional<Instant> confirmed = readReservedSlot(Instant.now());
+        if (confirmed.isEmpty()) {
+            logWarning(routineLogTrainingLine("Applied for the slot at " + applied.get()
+                    + " but the reservation summary was not readable. Assuming the application stands."));
+            return applied.map(this::toLocalTime);
+        }
+        if (!confirmed.get().equals(applied.get())) {
+            logWarning(routineLogTrainingLine("Applied for " + applied.get() + " but the game reserved "
+                    + confirmed.get() + ". Using the reserved slot."));
+        }
+        return confirmed.map(this::toLocalTime);
+    }
 
+private boolean openEducationMinisterDialog() {
+        if (navigationHelper.openEventMenu(NavigationHelper.EventMenu.CASTLE_BATTLE)
+                != NavigationHelper.EventMenuOpenResult.REACHED) {
+            logWarning(routineLogTrainingLine("Castle Battle event tab not reached."));
+            return false;
+        }
 
-        navigationHelper.ensureCorrectScreenLocation(LaunchPoint.HOME);
+        ImageSearchResultData appointment = locateMinisterTarget(
+                CASTLE_BATTLE_APPOINTMENT_BUTTON, CommonGameAreas.CASTLE_BATTLE_APPOINTMENT_SEARCH);
+        if (!appointment.isFound()) {
+            logWarning(routineLogTrainingLine("Appointment button not visible on Castle Battle."));
+            return false;
+        }
+        tapInside(appointment);
+        sleepTask(1500);
+
+        ImageSearchResultData education = locateMinisterTarget(
+                MINISTER_EDUCATION_CARD_TITLE, CommonGameAreas.MINISTER_CARD_GRID_SEARCH);
+        if (!education.isFound()) {
+            logWarning(routineLogTrainingLine("Minister of Education card not visible on the Appointment screen."));
+            return false;
+        }
+        tapInside(education);
+        sleepTask(1500);
+        return true;
+    }
+
+private Optional<Instant> readReservedSlot(Instant now) {
+        String summary = stringHelper.attemptRecognition(
+                CommonGameAreas.MINISTER_RESERVED_SUMMARY,
+                2,
+                200L,
+                CommonOCRSettings.MINISTER_SLOT_TEXT_SETTINGS,
+                text -> text.toLowerCase().contains("reserved") && MinisterSlotPlanner.parseStart(text).isPresent(),
+                text -> text);
+        return MinisterSlotPlanner.resolve(summary, now);
+    }
+
+private Optional<Instant> applyWithQuickApply(Instant ready, Instant now) {
+        ImageSearchResultData quickApply = locateMinisterTarget(
+                MINISTER_QUICK_APPLY_BUTTON, CommonGameAreas.MINISTER_QUICK_APPLY_SEARCH);
+        if (!quickApply.isFound()) {
+            logInfo(routineLogTrainingLine("Quick Apply is not offered. Searching the slot list."));
+            return Optional.empty();
+        }
+        tapInside(quickApply);
+        sleepTask(1200);
+
+        String line = readQuickApplySlotLine();
+        if (MinisterSlotPlanner.showsLocalTime(line)) {
+            tapInside(CommonGameAreas.MINISTER_QUICK_APPLY_LOCAL_TOGGLE);
+            sleepTask(800);
+            line = readQuickApplySlotLine();
+        }
+        Optional<Instant> offered = MinisterSlotPlanner.showsLocalTime(line)
+                ? Optional.empty()
+                : MinisterSlotPlanner.resolve(line, now);
+        if (offered.isEmpty()) {
+            logWarning(routineLogTrainingLine("Could not read the Quick Apply slot from '" + line + "'."));
+            tapInside(CommonGameAreas.MINISTER_QUICK_APPLY_CANCEL);
+            sleepTask(800);
+            return Optional.empty();
+        }
+        if (!MinisterSlotPlanner.fits(offered.get(), ready)) {
+            logInfo(routineLogTrainingLine("Quick Apply offers " + offered.get() + ", which does not fit queues free at "
+                    + ready + ". Searching the slot list."));
+            tapInside(CommonGameAreas.MINISTER_QUICK_APPLY_CANCEL);
+            sleepTask(800);
+            return Optional.empty();
+        }
+
+        ImageSearchResultData confirm = locateMinisterTarget(
+                MINISTER_QUICK_APPLY_CONFIRM_BUTTON, CommonGameAreas.MINISTER_QUICK_APPLY_CONFIRM_SEARCH);
+        if (!confirm.isFound()) {
+            logWarning(routineLogTrainingLine("Quick Apply Confirm button not visible."));
+            tapInside(CommonGameAreas.MINISTER_QUICK_APPLY_CANCEL);
+            sleepTask(800);
+            return Optional.empty();
+        }
+        tapInside(confirm);
+        sleepTask(2000);
+        logInfo(routineLogTrainingLine("Applied with Quick Apply for the slot at " + offered.get() + "."));
+        return offered;
+    }
+
+private String readQuickApplySlotLine() {
+        return stringHelper.attemptRecognition(
+                CommonGameAreas.MINISTER_QUICK_APPLY_SLOT_LINE,
+                3,
+                300L,
+                CommonOCRSettings.MINISTER_SLOT_TEXT_SETTINGS,
+                text -> MinisterSlotPlanner.parseStart(text).isPresent(),
+                text -> text);
+    }
+
+private Optional<Instant> applyFromSlotList(Instant ready, Instant now) {
+        AreaData list = CommonGameAreas.MINISTER_SLOT_LIST;
+        Set<Instant> seen = new HashSet<>();
+
+        for (int page = 0; page < MAX_SLOT_LIST_PAGES_LIMIT; page++) {
+            List<ImageSearchResultData> applyButtons = new ArrayList<>(templateSearchHelper.locateAllPatterns(
+                    MINISTER_SLOT_APPLY_BUTTON,
+                    TemplateSearchHelper.SearchConfig.builder()
+                            .withMaxAttempts(2)
+                            .withDelay(300L)
+                            .withThreshold(90)
+                            .withMaxResults(8)
+                            .withArea(list)
+                            .build()));
+            applyButtons.sort(Comparator.comparingInt(ImageSearchResultData::getHitY));
+
+            int newRows = 0;
+            for (ImageSearchResultData button : applyButtons) {
+                Optional<Instant> start = readSlotRowStart(button.getHitY(), now);
+                if (start.isEmpty() || !seen.add(start.get())) {
+                    continue;
+                }
+                newRows++;
+                if (start.get().isAfter(ready.plus(MinisterSlotPlanner.MAX_IDLE_WAIT))
+                        || start.get().isAfter(now.plus(SLOT_LIST_HORIZON_VALUE))) {
+                    logInfo(routineLogTrainingLine("No free Education Minister slot starts within "
+                            + MinisterSlotPlanner.MAX_IDLE_WAIT.toMinutes() + " minutes of " + ready
+                            + ". Training without the bonus."));
+                    return Optional.empty();
+                }
+                boolean free = isSlotRowFree(button.getHitY());
+                logDebug(routineLogTrainingLine("Slot " + start.get() + (free ? " is free." : " is held.")));
+                if (free && MinisterSlotPlanner.fits(start.get(), ready)) {
+                    return applyToListedSlot(button, start.get());
+                }
+            }
+
+            if (newRows == 0 && page > 0) {
+                break;
+            }
+            swipe(CommonGameAreas.MINISTER_SLOT_LIST_SWIPE.bottomRight(),
+                    CommonGameAreas.MINISTER_SLOT_LIST_SWIPE.topLeft(),
+                    SLOT_LIST_SWIPE_DURATION_MS);
+            sleepTask(1000);
+        }
+
+        logWarning(routineLogTrainingLine("No free Education Minister slot found from " + ready + "."));
+        return Optional.empty();
+    }
+
+private Optional<Instant> nextRegisteredSlot(Instant now) {
+        List<ImageSearchResultData> applyButtons = new ArrayList<>(templateSearchHelper.locateAllPatterns(
+                MINISTER_SLOT_APPLY_BUTTON,
+                TemplateSearchHelper.SearchConfig.builder()
+                        .withMaxAttempts(1)
+                        .withThreshold(90)
+                        .withMaxResults(8)
+                        .withArea(CommonGameAreas.MINISTER_SLOT_LIST)
+                        .build()));
+        applyButtons.sort(Comparator.comparingInt(ImageSearchResultData::getHitY));
+        for (ImageSearchResultData button : applyButtons) {
+            Optional<Instant> start = readSlotRowStart(button.getHitY(), now);
+            if (start.isPresent() && start.get().isAfter(now) && !isSlotRowFree(button.getHitY())) {
+                return start;
+            }
+        }
+        return Optional.empty();
+    }
+
+private Optional<Instant> readSlotRowStart(int rowCenterY, Instant now) {
+        String text = stringHelper.attemptRecognition(
+                new PointData(CommonGameAreas.MINISTER_SLOT_TIME_X_START, rowCenterY - CommonGameAreas.MINISTER_SLOT_ROW_HALF_HEIGHT),
+                new PointData(CommonGameAreas.MINISTER_SLOT_TIME_X_END, rowCenterY + CommonGameAreas.MINISTER_SLOT_ROW_HALF_HEIGHT),
+                2,
+                150L,
+                CommonOCRSettings.MINISTER_SLOT_TEXT_SETTINGS,
+                candidate -> MinisterSlotPlanner.parseStart(candidate).isPresent(),
+                candidate -> candidate);
+        return MinisterSlotPlanner.resolve(text, now);
+    }
+
+private boolean isSlotRowFree(int rowCenterY) {
+        String occupant = stringHelper.attemptRecognition(
+                new PointData(CommonGameAreas.MINISTER_SLOT_OCCUPANT_X_START, rowCenterY - CommonGameAreas.MINISTER_SLOT_ROW_HALF_HEIGHT),
+                new PointData(CommonGameAreas.MINISTER_SLOT_OCCUPANT_X_END, rowCenterY + CommonGameAreas.MINISTER_SLOT_ROW_HALF_HEIGHT),
+                2,
+                150L,
+                CommonOCRSettings.MINISTER_SLOT_OCCUPANT_SETTINGS,
+                MinisterSlotPlanner::isFreeOccupant,
+                candidate -> candidate);
+        return MinisterSlotPlanner.isFreeOccupant(occupant);
+    }
+
+private Optional<Instant> applyToListedSlot(ImageSearchResultData rowApply, Instant start) {
+        tapInside(rowApply);
+        sleepTask(1500);
+
+        ImageSearchResultData apply = locateMinisterTarget(
+                MINISTER_SLOT_DETAIL_APPLY_BUTTON, CommonGameAreas.MINISTER_SLOT_DETAIL_APPLY_SEARCH);
+        if (!apply.isFound()) {
+            logWarning(routineLogTrainingLine("Apply button not visible on the slot detail for " + start + "."));
+            tapInside(CommonGameAreas.MINISTER_SLOT_DETAIL_CLOSE);
+            sleepTask(800);
+            return Optional.empty();
+        }
+        tapInside(apply);
+        sleepTask(1500);
+
+        ImageSearchResultData confirm = locateMinisterTarget(
+                MINISTER_QUICK_APPLY_CONFIRM_BUTTON, CommonGameAreas.MINISTER_QUICK_APPLY_CONFIRM_SEARCH);
+        if (confirm.isFound()) {
+            tapInside(confirm);
+            sleepTask(1500);
+        }
+        tapInside(CommonGameAreas.MINISTER_SLOT_DETAIL_CLOSE);
+        sleepTask(1000);
+        logInfo(routineLogTrainingLine("Applied from the slot list for the slot at " + start + "."));
+        return Optional.of(start);
+    }
+
+private ImageSearchResultData locateMinisterTarget(TemplatesEnum template, AreaData area) {
+        return templateSearchHelper.locatePattern(template,
+                TemplateSearchHelper.SearchConfig.builder()
+                        .withMaxAttempts(3)
+                        .withDelay(300L)
+                        .withThreshold(90)
+                        .withArea(area)
+                        .build());
+    }
+
+private LocalDateTime toLocalTime(Instant instant) {
+        return LocalDateTime.ofInstant(instant, ZoneId.systemDefault());
     }
 
 private List<LocalDateTime> extractExistingCompletionTimesFlow(List<QueueSlot> queues) {
@@ -491,104 +687,12 @@ private boolean attemptSingleTroopPromotionFlow(TemplatesEnum template) {
         return false;
     }
 
-private void applyForMinistryAppointmentFlow() {
-        tapInside(MINISTRY_DETAILS_MIN_VALUE, MINISTRY_DETAILS_MAX_VALUE, 1, 300);
-        tapInside(MINISTRY_MORE_DETAILS_MIN_VALUE, MINISTRY_MORE_DETAILS_MAX_VALUE, 1, 300);
-
-        ImageSearchResultData applyButton = templateSearchHelper.locatePattern(
-                SUNFIRE_MINISTRY_APPLY_BUTTON,
-                SearchConfigConstants.DEFAULT_SINGLE);
-
-        if (applyButton.isFound()) {
-            logInfo(routineLogTrainingLine("Applying for ministry appointment"));
-            tapInside(applyButton.getPoint(), applyButton.getPoint(), 1, 1000);
-            tapInside(MINISTRY_CONFIRM_MIN_VALUE, MINISTRY_CONFIRM_MAX_VALUE, 1, 2500);
-        } else {
-            logInfo(routineLogTrainingLine("Apply button not detected. May already have active appointment."));
-        }
-    }
-
-private String normalizeMinistryTimeTextFlow(String text) {
-        if (text == null) {
-            return "";
-        }
-        String normalized = text.trim().toLowerCase().replace(" ", "");
-        if (normalized.startsWith(":")) {
-            normalized = normalized.substring(1);
-        }
-        return normalized.replace("d:", "d");
-    }
-
-private void scanAndUpdateAppointmentTime() {
-        Duration activeAppointmentTime = durationHelper.attemptRecognition(
-                MINISTRY_TIME_TOP_LEFT_MS,
-                MINISTRY_TIME_BOTTOM_RIGHT_MS,
-                5,
-                200L,
-                OcrSettingsData.assembler()
-                        .stripBackground(true)
-                        .setTextColor(new Color(121, 136, 155))
-                        .charWhitelist("0123456789:d")
-                        .build(),
-                text -> GameTimeUtils.isAcceptedFormat(normalizeMinistryTimeTextFlow(text)),
-                text -> GameTimeUtils.parseDuration(normalizeMinistryTimeTextFlow(text)));
-
-        if (activeAppointmentTime != null) {
-            appointmentTime = LocalDateTime.now().plusSeconds(activeAppointmentTime.getSeconds());
-            logInfo(routineLogTrainingLine("Ministry appointment time: " + appointmentTime.format(DATETIME_FORMATTER)));
-        } else {
-            logInfo(routineLogTrainingLine("Could not read appointment time. Applying to now for normal training."));
-            appointmentTime = LocalDateTime.now();
-        }
-    }
-
 private LocalDateTime manageTrainingButtonNotFound(QueueSlot queue) {
         logWarning(routineLogTrainingLine("Training button not detected for " + queue.type().name() +
                 ". Will retry in " + TRAINING_BUTTON_RETRY_MINUTES_VALUE + " minutes."));
 
 
         return null;
-    }
-
-private void trainOptimalTroopCountFlow(Duration trainTime, int maxTroops, Duration neededTime) {
-        String trainTimeStr = formatDurationFlow(trainTime);
-        String neededTimeStr = formatDurationFlow(neededTime);
-
-        logInfo(routineLogTrainingLine(String.format("Max troops: %d | Train time for max: %s | Time available: %s",
-                maxTroops, trainTimeStr, neededTimeStr)));
-
-        if (trainTime.compareTo(neededTime) <= 0) {
-            trainMaximumTroopsFlow(trainTimeStr, neededTimeStr, maxTroops);
-        } else {
-            trainCalculatedTroopsFlow(trainTime, maxTroops, neededTime, trainTimeStr, neededTimeStr);
-        }
-    }
-
-private boolean seekSunfireCastleWithSwipe() {
-        logInfo(routineLogTrainingLine("Sunfire Castle not immediately visible. Swiping to locate."));
-
-        resetTabPositionFlow();
-
-        for (int attempt = 0; attempt < MAX_SUNFIRE_TAB_SWIPES_LIMIT; attempt++) {
-            ImageSearchResultData sunfireCastle = templateSearchHelper.locatePattern(
-                    EVENTS_SUNFIRE_TAB,
-                    SearchConfigConstants.DEFAULT_SINGLE);
-
-            if (sunfireCastle.isFound()) {
-                tapInside(sunfireCastle.getPoint(), sunfireCastle.getPoint(), 1, 500);
-                return true;
-            }
-
-            logDebug(routineLogTrainingLine("Sunfire Castle not detected. Swiping left (attempt " +
-                    (attempt + 1) + "/" + MAX_SUNFIRE_TAB_SWIPES_LIMIT + ")"));
-
-            swipe(TAB_SWIPE_LEFT_START_VALUE, TAB_SWIPE_LEFT_END_VALUE);
-            sleepTask(300);
-
-        }
-
-        logWarning(routineLogTrainingLine("Sunfire Castle tab not detected after all swipe attempts"));
-        return false;
     }
 
 private List<Integer> retryUnknownQueuesOnceFlow(
@@ -627,21 +731,6 @@ private void persistAppointmentTimeFlow() {
                 String.valueOf(timestamp));
     }
 
-private Duration extractMaxTrainingTimeFlow() {
-        return durationHelper.attemptRecognition(
-                TRAIN_TIME_TOP_LEFT_MS,
-                TRAIN_TIME_BOTTOM_RIGHT_MS,
-                3,
-                200L,
-                OcrSettingsData.assembler()
-                        .charWhitelist("0123456789")
-                        .stripBackground(true)
-                        .setTextColor(new Color(254, 254, 254))
-                        .build(),
-                GameTimeUtils::isAcceptedFormat,
-                GameTimeUtils::parseDuration);
-    }
-
 private boolean attemptTroopPromotionsFlow(TroopTypeShape troopType, int maxLevel) {
         List<TemplatesEnum> templates = resolveTroopsTemplates(troopType);
         logInfo(routineLogTrainingLine("Scanning for promotable troops (levels < " + maxLevel + ")"));
@@ -659,37 +748,6 @@ private boolean attemptTroopPromotionsFlow(TroopTypeShape troopType, int maxLeve
 
         logInfo(routineLogTrainingLine("Zero promotable troops detected."));
         return false;
-    }
-
-private void trainCalculatedTroopsFlow(
-            Duration trainTime,
-            int maxTroops,
-            Duration neededTime,
-            String trainTimeStr,
-            String neededTimeStr) {
-
-        long secondsPerTroop = trainTime.getSeconds() / maxTroops;
-        int troopsToTrain = (int) (neededTime.getSeconds() / secondsPerTroop);
-
-        if (troopsToTrain > maxTroops) {
-            troopsToTrain = maxTroops;
-        }
-
-        if (troopsToTrain <= 0) {
-            logWarning(routineLogTrainingLine("Calculated troops is zero or negative. Skipping training."));
-            return;
-        }
-
-        Duration calculatedTrainTime = Duration.ofSeconds(secondsPerTroop * troopsToTrain);
-        String calculatedTimeStr = formatDurationFlow(calculatedTrainTime);
-
-        logInfo(routineLogTrainingLine(String.format("Train time (%s) exceeds available time (%s).",
-                trainTimeStr, neededTimeStr)));
-        logInfo(routineLogTrainingLine(String.format("Calculated: %d troops (%.1f sec/troop) = ~%s training time",
-                troopsToTrain, (double) secondsPerTroop, calculatedTimeStr)));
-
-        inputTroopCountFlow(troopsToTrain);
-        pressTrainButton();
     }
 
 private void scrollToNextTroopTypeFlow() {
@@ -720,6 +778,9 @@ private List<Integer> locateUnknownQueueIndices(List<QueueSlot> results) {
 private void deferToEarliestCompletion(List<LocalDateTime> completionTimes) {
         List<LocalDateTime> candidates = new ArrayList<>(completionTimes);
         earliestReservationCheck().ifPresent(candidates::add);
+        if (ministryAppointmentEnabled && appointmentTime != null && appointmentTime.isAfter(LocalDateTime.now())) {
+            candidates.add(appointmentTime);
+        }
 
         if (candidates.isEmpty()) {
             logInfo(routineLogTrainingLine("Zero completion times extracted. Planning next run retry soon."));
@@ -733,46 +794,8 @@ private void deferToEarliestCompletion(List<LocalDateTime> completionTimes) {
                 .orElse(LocalDateTime.now().plusMinutes(TRAINING_BUTTON_RETRY_MINUTES_VALUE));
 
 
-        if (ministryAppointmentEnabled && appointmentTime != null) {
-            if (earliest.isBefore(appointmentTime)) {
-                long minutesUntilAppointment = ChronoUnit.MINUTES.between(earliest, appointmentTime);
-
-
-                if (minutesUntilAppointment <= SOON_READY_THRESHOLD_MINUTES_VALUE) {
-                    logInfo(routineLogTrainingLine(String.format(
-                            "Training completes %d min before appointment. Waiting for appointment at %s to maximize bonus.",
-                            minutesUntilAppointment,
-                            appointmentTime.format(DATETIME_FORMATTER))));
-                    reschedule(appointmentTime);
-                    return;
-                }
-
-
-                logInfo(routineLogTrainingLine(String.format(
-                        "Training completes at %s (%d min before appointment at %s). Will train more limited troops.",
-                        earliest.format(DATETIME_FORMATTER),
-                        minutesUntilAppointment,
-                        appointmentTime.format(DATETIME_FORMATTER))));
-            }
-        }
-
         logInfo(routineLogTrainingLine("Planning next run to earliest completion: " + earliest.format(DATETIME_FORMATTER)));
         reschedule(earliest);
-    }
-
-private Integer extractMaxTroopCountFlow() {
-        return integerHelper.attemptRecognition(
-                TROOP_COUNT_INPUT_MIN_VALUE,
-                TROOP_COUNT_INPUT_MAX_VALUE,
-                5,
-                200L,
-                OcrSettingsData.assembler()
-                        .charWhitelist("0123456789")
-                        .stripBackground(true)
-                        .setTextColor(new Color(254, 254, 254))
-                        .build(),
-                text -> RegexNumberParser.conformsTo(text, Pattern.compile(".*?(\\d+).*")),
-                text -> RegexNumberParser.extractByPattern(text, Pattern.compile(".*?(\\d+).*")));
     }
 
     private List<LocalDateTime> trainAllReadyQueuesFlow(List<QueueSlot> readyQueues) {
@@ -843,11 +866,7 @@ private Integer extractMaxTroopCountFlow() {
     }
 
     private boolean performTrainingForQueue(QueueSlot queue) {
-        if (shouldLimitTrainingForAppointmentFlow()) {
-            return performLimitedTrainingForAppointment(queue);
-        } else {
-            return performMaximumTraining(queue);
-        }
+        return performMaximumTraining(queue);
     }
 
 private void resetTroopListToEndFlow() {
@@ -897,6 +916,7 @@ private boolean manageAllTrainingQueues(List<QueueSlot> queues) {
 
             reschedule(nextReadyTime.get());
             marchHelper.closeLeftMenu();
+            refreshMinistryAppointmentIfNeeded(latestBusyCompletion(queues));
             return true;
         } else {
             logWarning(routineLogTrainingLine("All queues TRAINING but couldn't determine next ready time. Continuing."));
@@ -1006,13 +1026,6 @@ private TrainingTierSelector.TierState probeTroopTier(TemplatesEnum template) {
         }
 
         return TrainingTierSelector.TierState.UNLOCKED;
-    }
-
-private void trainMaximumTroopsFlow(String trainTimeStr, String neededTimeStr, int maxTroops) {
-        logInfo(routineLogTrainingLine(String.format("Train time (%s) fits within available time (%s). Training MAX: %d",
-                trainTimeStr, neededTimeStr, maxTroops)));
-
-        pressTrainButton();
     }
 
 private String routineLogTrainingLine(String note) {
@@ -1144,27 +1157,6 @@ private QueueSlot inspectForTrainingTime(
         return new QueueSlot(troopType, QueueMood.UNKNOWN, null);
     }
 
-private boolean reachSunfireCastleTab() {
-        logInfo(routineLogTrainingLine("Moving to Sunfire Castle tab"));
-
-        if (!pressEventsButton()) {
-            return false;
-        }
-
-        dismissPopupsFlow();
-
-        ImageSearchResultData sunfireCastle = templateSearchHelper.locatePattern(
-                EVENTS_SUNFIRE_TAB,
-                SearchConfigConstants.DEFAULT_SINGLE);
-
-        if (sunfireCastle.isFound()) {
-            tapInside(sunfireCastle.getPoint(), sunfireCastle.getPoint(), 1, 500);
-            return true;
-        }
-
-        return seekSunfireCastleWithSwipe();
-    }
-
 private boolean manageUpgradingQueues(List<QueueSlot> queues) {
         boolean anyUpgrading = queues.stream()
                 .anyMatch(q -> q.status() == QueueMood.UPGRADING);
@@ -1252,16 +1244,6 @@ private LocalDateTime trainSingleQueueFlow(QueueSlot queue) {
         return extractTrainingCompletionTimeFlow();
     }
 
-private void resetTabPositionFlow() {
-        for (int i = 0; i < TAB_RESET_SWIPES_VALUE; i++) {
-            swipe(TAB_SWIPE_RIGHT_START_VALUE, TAB_SWIPE_RIGHT_END_VALUE);
-            sleepTask(100);
-
-        }
-        sleepTask(300);
-
-    }
-
 private boolean manageSoonReadyQueue(List<QueueSlot> queues) {
         Optional<QueueSlot> soonReady = queues.stream()
                 .filter(q -> q.status() == QueueMood.TRAINING && q.readyAt() != null)
@@ -1324,14 +1306,6 @@ private void manageNoReadyQueues() {
         reschedule(LocalDateTime.now().plusMinutes(TRAINING_BUTTON_RETRY_MINUTES_VALUE));
     }
 
-private void inputTroopCountFlow(int count) {
-        tapInside(TROOP_COUNT_INPUT_MIN_VALUE, TROOP_COUNT_INPUT_MAX_VALUE, 1, 100);
-        emuManager.clearText(EMULATOR_NUMBER, 6);
-        emuManager.writeText(EMULATOR_NUMBER, count + "\n");
-        sleepTask(1000);
-
-    }
-
 private void buildQueuesListFlow() {
         queuesToCheck = new ArrayList<>();
         enabledTroopTypes = new ArrayList<>();
@@ -1355,22 +1329,6 @@ private String formatDurationFlow(Duration duration) {
                 duration.toHours(),
                 duration.toMinutesPart(),
                 duration.toSecondsPart());
-    }
-
-private boolean pressEventsButton() {
-        ImageSearchResultData eventsButton = templateSearchHelper.locatePattern(
-                HOME_EVENTS_BUTTON,
-                SearchConfigConstants.DEFAULT_SINGLE);
-
-        if (!eventsButton.isFound()) {
-            logWarning(routineLogTrainingLine("Events button not detected"));
-            return false;
-        }
-
-        tapInside(eventsButton);
-        sleepTask(1000);
-
-        return true;
     }
 
 private QueueSlot inspectQueueState(AreaData queueArea, TroopTypeShape troopType) {
