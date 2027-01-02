@@ -10,6 +10,7 @@ import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.MarchSlotState;
 import dev.frostguard.api.domain.PointData;
+import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.data.entity.DailyTask;
 import dev.frostguard.data.repository.DailyTaskRepository;
 import dev.frostguard.engine.helper.MarchSlotAvailabilityEstimator;
@@ -19,6 +20,7 @@ import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.engine.nav.SearchConfigConstants;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
+import dev.frostguard.tasks.combat.PolarRallyTransition.Screen;
 import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 import dev.frostguard.engine.service.ConfigService;
 import dev.frostguard.engine.service.TaskManagementService;
@@ -32,6 +34,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.LongConsumer;
+import java.util.function.Supplier;
 
 public class PolarTerrorHuntingRoutine extends DelayedTask {
 
@@ -43,6 +47,9 @@ private static final int LEVEL_SELECTOR_SWEEP_TAPS = MAX_POLAR_LEVEL_LIMIT;
 // The selector minimum differs per profile (older accounts cannot go below level 4), so the level is
 // steered by reading it back rather than by counting taps from an assumed floor.
 private static final int LEVEL_SELECTOR_MAX_ADJUSTMENTS = 3;
+private static final int RALLY_BUTTON_MAX_ATTEMPTS = 6;
+private static final long RALLY_BUTTON_RETRY_DELAY_MS = 500;
+private static final long RALLY_TRANSITION_POLL_MS = 500;
 private static final PointData LEVEL_MINUS_BUTTON = new PointData(70, 1054);
 private static final PointData LEVEL_PLUS_BUTTON = new PointData(486, 1054);
 
@@ -110,6 +117,7 @@ private PolarTerrorExpertBonusState effectiveExpertBonusState;
 private boolean rewardDetailsLayoutResolved;
 
 private String specialRewardsFailureSnapshot;
+private RawImageData rallyTransitionFrame;
 
 // This exists only for one task visit. The game remains the source of truth at the next visit.
 private PolarSpecialRewardsBudget specialRewardsBudget = new PolarSpecialRewardsBudget();
@@ -125,6 +133,7 @@ public PolarTerrorHuntingRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTa
         NO_SPECIAL_REWARDS,
         RALLY_BUTTON_MISSING,
         HOLD_RALLY_MISSING,
+        FORMATION_NOT_OPENED,
         FLAG_NOT_AVAILABLE,
         DEPLOY_NOT_FOUND,
         DEPLOY_NOT_CONFIRMED,
@@ -267,6 +276,9 @@ private record RallyLaunchResult(RallyLaunchOutcome outcome, String detail) {
                 LocalDateTime retryAt = LocalDateTime.now().plusMinutes(RALLY_FAILURE_RETRY_MINUTES);
                 String snapshot = specialRewardsFailureSnapshot != null
                         ? specialRewardsFailureSnapshot
+                        : rallyTransitionFrame != null
+                        ? TaskDiagnosticSnapshots.capture(
+                                rallyTransitionFrame, "polarterror", failureSnapshotType(result.outcome()))
                         : TaskDiagnosticSnapshots.capture(
                                 emuManager, EMULATOR_NUMBER, "polarterror", failureSnapshotType(result.outcome()));
                 logWarning(routineLogPolarTerrorHuntingLine(String.format(
@@ -373,6 +385,7 @@ private static void registerDeploymentFlow(long profileId, LocalDateTime returnT
 private RallyLaunchResult launchSingleRallyFlow(int polarLevel, boolean useFlag, int flagNumber,
                                                 boolean checkSpecialRewards) {
         specialRewardsFailureSnapshot = null;
+        rallyTransitionFrame = null;
         navigationHelper.ensureCorrectScreenLocation(getRequiredStartLocation());
 
         logInfo(routineLogPolarTerrorHuntingLine(String.format("Opening Polar Terror search: level=%s",
@@ -480,34 +493,24 @@ private RallyLaunchResult launchSingleRallyFlow(int polarLevel, boolean useFlag,
                     "Bear Trap protection became active before deployment");
         }
         tapInside(deploy);
-        sleepTask(2000);
-
-        if (deploymentHelper.isSameTargetDialog()) {
+        Screen afterDeploy = awaitRallyTransition(Screen.FORMATION, Screen.WORLD, "Deploy");
+        if (afterDeploy == Screen.SAME_TARGET) {
             leaveSameTargetDialog();
             return fail(RallyLaunchOutcome.TARGET_ALREADY_TAKEN,
                     "Another player's troops are already marching toward this target; the rally was cancelled");
         }
-
-        deploy = templateSearchHelper.locatePattern(
-                TemplatesEnum.DEPLOY_BUTTON,
-                SearchConfigConstants.SINGLE_WITH_RETRIES);
-        if (deploy.isFound()) {
-            logWarning(routineLogPolarTerrorHuntingLine(String.format(
-                    "Deployment result: Deploy still visible at %s score=%.2f; rally not confirmed",
-                    deploy.getPoint(), deploy.getMatchScore())));
-            return fail(RallyLaunchOutcome.DEPLOY_NOT_CONFIRMED,
-                    "Deploy button remained visible after pressing; likely blocked by stamina, troops, march slot, or formation validation");
+        if (afterDeploy == Screen.QUEUE_FULL) {
+            deploymentHelper.isMarchQueueFull();
+            return fail(RallyLaunchOutcome.MARCH_QUEUE_FULL, "March queue filled during deployment");
         }
-
-        ImageSearchResultData worldAnchor = templateSearchHelper.locatePattern(
-                TemplatesEnum.GAME_HOME_WORLD,
-                SearchConfigConstants.RESILIENT);
-        if (!worldAnchor.isFound()) {
-            logWarning(routineLogPolarTerrorHuntingLine(
-                    "Deployment result: Deploy disappeared but World anchor was not verified; not treating this as a confirmed rally"));
-            return fail(RallyLaunchOutcome.DEPLOY_NOT_CONFIRMED,
-                    "Deploy disappeared, but the routine could not verify that the game returned to World");
+        if (afterDeploy == Screen.BEAR_PROTECTED) {
+            return fail(RallyLaunchOutcome.BEAR_TRAP_PROTECTED, "Bear Trap protection blocked the Deploy retry");
         }
+        if (afterDeploy != Screen.WORLD) {
+            return fail(RallyLaunchOutcome.DEPLOY_NOT_CONFIRMED,
+                    "World was not verified after Deploy; last observed screen=" + afterDeploy);
+        }
+        rallyTransitionFrame = null;
 
         logInfo(routineLogPolarTerrorHuntingLine("Deployment result: World verified after Deploy; treating rally as started"));
 
@@ -857,10 +860,9 @@ private boolean openUpPolarsMenu(int polarLevel) {
 
 private RallyLaunchResult openUpRallyMenu() {
 
-        ImageSearchResultData rallyButton = templateSearchHelper.locatePattern(
-                TemplatesEnum.RALLY_BUTTON,
-                SearchConfigConstants.SINGLE_WITH_RETRIES);
-        sleepTask(500);
+        ImageSearchResultData rallyButton = findRallyButton(
+                () -> templateSearchHelper.locatePattern(TemplatesEnum.RALLY_BUTTON, SearchConfigConstants.DEFAULT_SINGLE),
+                this::sleepTask);
 
         if (!rallyButton.isFound()) {
             return fail(RallyLaunchOutcome.RALLY_BUTTON_MISSING,
@@ -893,9 +895,55 @@ private RallyLaunchResult openUpRallyMenu() {
         }
 
         rallySetTimeSeconds = deploymentHelper.readRallySetTimeSeconds(DEFAULT_RALLY_SET_TIME_SECONDS);
+        if (deferIfBearTrapBlocksRallyStart()) {
+            return fail(RallyLaunchOutcome.BEAR_TRAP_PROTECTED, "Bear Trap protection blocked Hold Rally");
+        }
         tapInside(holdRallyButton);
-        sleepTask(1000);
+        Screen afterHold = awaitRallyTransition(Screen.HOLD_DIALOG, Screen.FORMATION, "Hold Rally");
+        if (afterHold == Screen.QUEUE_FULL) {
+            deploymentHelper.isMarchQueueFull();
+            return fail(RallyLaunchOutcome.MARCH_QUEUE_FULL, "March queue filled while opening formation");
+        }
+        if (afterHold == Screen.BEAR_PROTECTED) {
+            return fail(RallyLaunchOutcome.BEAR_TRAP_PROTECTED, "Bear Trap protection blocked the Hold Rally retry");
+        }
+        if (afterHold != Screen.FORMATION) {
+            return fail(RallyLaunchOutcome.FORMATION_NOT_OPENED,
+                    "Formation was not verified after Hold Rally; last observed screen=" + afterHold);
+        }
+        rallyTransitionFrame = null;
         return ok("Hold Rally opened formation screen");
+    }
+
+    static ImageSearchResultData findRallyButton(Supplier<ImageSearchResultData> matchFreshFrame,
+                                                 LongConsumer waitForNextFrame) {
+        for (int attempt = 1; ; attempt++) {
+            ImageSearchResultData result = matchFreshFrame.get();
+            if (result.isFound() || attempt == RALLY_BUTTON_MAX_ATTEMPTS) {
+                return result;
+            }
+            // The failure snapshot can show Rally after the initial search frames missed it.
+            waitForNextFrame.accept(RALLY_BUTTON_RETRY_DELAY_MS);
+        }
+    }
+
+    private Screen awaitRallyTransition(Screen source, Screen target, String action) {
+        Screen outcome = PolarRallyTransition.await(source, target, () -> {
+            checkPreemption();
+            RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+            rallyTransitionFrame = frame;
+            return PolarRallyTransition.classify(
+                    template -> emuManager.locatePattern(EMULATOR_NUMBER, frame, template, 90));
+        }, () -> sleepTask(RALLY_TRANSITION_POLL_MS), button -> {
+            if (deferIfBearTrapBlocksRallyStart()) {
+                return false;
+            }
+            logInfo(routineLogPolarTerrorHuntingLine(action + " still visible on " + source + "; retrying once"));
+            tapInside(button);
+            return true;
+        }).screen();
+        logInfo(routineLogPolarTerrorHuntingLine(action + " transition: expected=" + target + " observed=" + outcome));
+        return outcome;
     }
 
 // Drives the selector against its ceiling instead of trusting a hard-coded maximum, so a server that
